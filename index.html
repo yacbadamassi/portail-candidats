@@ -30,9 +30,9 @@
                     Recrutement Sans Concours des 11 015 Enseignants
                 </h1>
             </div>
-            <span class="hidden sm:inline-flex items-center px-3 py-1 rounded-full text-xs font-bold bg-emerald-50 text-emerald-800 border border-emerald-200">
-                Espace Candidat
-            </span>
+            <a href="./admin.html" class="hidden sm:inline-flex items-center px-3 py-1 rounded-full text-xs font-bold bg-emerald-50 text-emerald-800 border border-emerald-200 hover:bg-emerald-100 transition">
+                Espace Administrateur
+            </a>
         </div>
     </header>
 
@@ -134,10 +134,46 @@
          * Base embarquée (optionnelle) : si un fichier candidates.json est présent
          * à côté de index.html sur le serveur, il sera chargé automatiquement.
          */
-        let CANDIDATES = Array.isArray(window.__EMBEDDED_RECORDS__) ? window.__EMBEDDED_RECORDS__ : [
+        const DEFAULT_CANDIDATES = [
             { numero: '1', nomPrenom: 'ABDOULAYE Moussa', code: '0001', dateNaissance: '12/04/1994', lieuNaissance: 'Niamey', specialite: 'Mathématiques', region: 'Niamey', statut: 'Validé' },
             { numero: '2', nomPrenom: 'IBRAHIM Aïssatou', code: '0002', dateNaissance: '23/08/1996', lieuNaissance: 'Maradi', specialite: 'Français', region: 'Maradi', statut: 'Validé' }
         ];
+
+        let CANDIDATES = Array.isArray(window.__EMBEDDED_RECORDS__) ? window.__EMBEDDED_RECORDS__ : DEFAULT_CANDIDATES;
+
+        try {
+            const localRecords = JSON.parse(localStorage.getItem('recrutement_11015_enseignants_db_v3') || 'null');
+            if (Array.isArray(localRecords) && localRecords.length > 0) {
+                CANDIDATES = localRecords;
+            }
+        } catch (e) {}
+
+        function applySyncedCandidates(records) {
+            if (!Array.isArray(records) || records.length === 0) return;
+            CANDIDATES = records;
+            const form = document.getElementById('searchForm');
+            const code = document.getElementById('codeInput');
+            const nom = document.getElementById('nomInput');
+            if (form && (code.value || nom.value)) {
+                form.dispatchEvent(new Event('submit'));
+            }
+        }
+
+        window.addEventListener('storage', (event) => {
+            if (event.key !== 'recrutement_11015_enseignants_db_v3') return;
+            try {
+                applySyncedCandidates(JSON.parse(event.newValue || '[]'));
+            } catch (e) {}
+        });
+
+        if ('BroadcastChannel' in window) {
+            const candidateSyncChannel = new BroadcastChannel('recrutement_11015_enseignants_sync');
+            candidateSyncChannel.addEventListener('message', (event) => {
+                if (event.data && event.data.type === 'records-updated') {
+                    applySyncedCandidates(event.data.records);
+                }
+            });
+        }
 
         // Tente de charger candidates.json si hébergé sur le même dossier HTTP(S)
         (async function loadExternalJson() {
