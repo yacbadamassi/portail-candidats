@@ -1,0 +1,10 @@
+[
+  {"numero":"1","nomPrenom":"ABDOULAYE Moussa","code":"0001","dateNaissance":"12/04/1994","lieuNaissance":"Niamey","specialite":"Mathématiques","region":"Niamey","statut":"Validé"},
+  {"numero":"2","nomPrenom":"IBRAHIM Aïssatou","code":"0002","dateNaissance":"23/08/1996","lieuNaissance":"Maradi","specialite":"Français","region":"Maradi","statut":"Validé"},
+  {"numero":"3","nomPrenom":"MAMAN Oumarou","code":"0003","dateNaissance":"05/01/1993","lieuNaissance":"Zinder","specialite":"Sciences de la Vie et de la Terre (SVT)","region":"Zinder","statut":"En attente"},
+  {"numero":"4","nomPrenom":"ISSA Mariama","code":"0004","dateNaissance":"19/11/1997","lieuNaissance":"Tahoua","specialite":"Instituteur Adjoint (IA)","region":"Tahoua","statut":"Validé"},
+  {"numero":"5","nomPrenom":"HAROUNA Boubacar","code":"0005","dateNaissance":"30/06/1992","lieuNaissance":"Dosso","specialite":"Physique-Chimie","region":"Dosso","statut":"À compléter"},
+  {"numero":"6","nomPrenom":"SOULEYMANE Hadiza","code":"0006","dateNaissance":"14/09/1995","lieuNaissance":"Tillabéri","specialite":"Histoire-Géographie","region":"Tillabéri","statut":"Validé"},
+  {"numero":"7","nomPrenom":"MAHAMADOU Salissou","code":"0007","dateNaissance":"08/03/1991","lieuNaissance":"Agadez","specialite":"Anglais","region":"Agadez","statut":"En attente"},
+  {"numero":"8","nomPrenom":"GARBA Balkissa","code":"0008","dateNaissance":"27/12/1998","lieuNaissance":"Diffa","specialite":"Instituteur (IC)","region":"Diffa","statut":"Validé"}
+]
