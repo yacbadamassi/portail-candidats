@@ -1,229 +1,1783 @@
 <!DOCTYPE html>
-<html lang="fr">
-<head>
+<html lang="fr"><head><script data-bard-client-injected="true">
+  document.addEventListener('input', (event) => {
+    if (event.target && (event.target.isContentEditable || event.target.hasAttribute('contenteditable'))) {
+      const clonedDoc = document.cloneNode(true);
+      const injectedScripts = clonedDoc.querySelectorAll('[data-bard-client-injected="true"]');
+      injectedScripts.forEach(el => el.remove());
+      window.parent.postMessage({
+        type: 'inlineEdit',
+        html: '<!DOCTYPE html>\n' + clonedDoc.documentElement.outerHTML
+      }, '*');
+    }
+  });
+</script><script data-bard-client-injected="true">(function(){'use strict';window.addEventListener("message",a=>{a.data&&a.data.type==="SUPPLEMENTAL_DATA_UPDATE"&&window.dispatchEvent(new CustomEvent("supplementaldataupdate",{detail:a.data.data}))});}).call(this);
+</script><script data-bard-client-injected="true">(function() {
+  const SCROLL_KEYS = new Set([
+    'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight',
+    ' ', 'Spacebar', 'PageUp', 'PageDown', 'Home', 'End',
+  ]);
+  const HORIZONTAL_KEYS = new Set(['ArrowLeft', 'ArrowRight']);
+
+  function isTextEntryTarget(target) {
+    if (!target) return false;
+    const tagName = target.tagName;
+    return tagName === 'INPUT' || tagName === 'TEXTAREA' ||
+        tagName === 'SELECT' || target.isContentEditable === true;
+  }
+
+  // An element absorbs the key only if it both overflows on the axis being
+  // scrolled and is configured to scroll on that axis. The cheap dimension
+  // test runs first because getComputedStyle forces a style recalc, and this
+  // runs on every keypress. Each axis is read from its own longhand: the
+  // 'overflow' shorthand serializes as two values when the axes differ, which
+  // is the common 'overflow-x: hidden; overflow-y: auto' pane.
+  function canScroll(node, horizontal) {
+    const overflows = horizontal ? node.scrollWidth > node.clientWidth
+                                 : node.scrollHeight > node.clientHeight;
+    if (!overflows) return false;
+    const style = window.getComputedStyle(node);
+    const overflow = horizontal ? style.overflowX : style.overflowY;
+    return overflow === 'auto' || overflow === 'scroll';
+  }
+
+  // Walks up from the event target so nested scrollers keep their behavior.
+  // <body> is included because pages that pin the root height make it the
+  // scroll container.
+  function hasScrollableAncestor(target, horizontal) {
+    let node = target;
+    while (node && node !== document.documentElement) {
+      if (canScroll(node, horizontal)) return true;
+      node = node.parentElement;
+    }
+    return false;
+  }
+
+  function rootCanScroll(horizontal) {
+    const scroller = document.scrollingElement || document.documentElement;
+    if (!scroller) return false;
+    // Tolerate a pixel of rounding so subpixel layouts do not look scrollable.
+    return horizontal ? scroller.scrollWidth > window.innerWidth + 1
+                      : scroller.scrollHeight > window.innerHeight + 1;
+  }
+
+  window.addEventListener('keydown', function(event) {
+    if (!SCROLL_KEYS.has(event.key)) return;
+    if (event.defaultPrevented) return;
+    // Alt and Meta turn arrows into browser history navigation, and Ctrl is
+    // reserved for shortcuts, so none of them are scroll intent.
+    if (event.altKey || event.metaKey || event.ctrlKey) return;
+
+    const target = event.target;
+    if (isTextEntryTarget(target)) return;
+
+    // Anything that can still absorb the scroll gets to keep it.
+    const horizontal = HORIZONTAL_KEYS.has(event.key);
+    if (rootCanScroll(horizontal)) return;
+    if (hasScrollableAncestor(target, horizontal)) return;
+
+    event.preventDefault();
+  }, {capture: true, passive: false});
+})();</script><script data-bard-client-injected="true">
+let realOriginalGetUserMedia = null;
+if (navigator.mediaDevices && navigator.mediaDevices.getUserMedia) {
+  realOriginalGetUserMedia = navigator.mediaDevices.getUserMedia.bind(navigator.mediaDevices);
+}
+
+(function() {
+  if (navigator.mediaDevices && navigator.mediaDevices.__proto__) {
+    try {
+      Object.defineProperty(navigator.mediaDevices.__proto__, 'getUserMedia', {
+        get: function() {
+          return undefined; // Or throw an error
+        },
+        configurable: false
+      });
+    } catch (error) {
+      console.error("Error defining prototype getter:", error);
+    }
+  }
+})();
+
+(function() {
+  const pendingMediaResolvers = {};
+  let nextMediaPromiseId = 0;
+
+  function requestMediaPermissions(constraints) {
+    const mediaPromiseId = nextMediaPromiseId++;
+    const promise = new Promise((resolve, reject) => {
+      pendingMediaResolvers[mediaPromiseId] = (granted) => {
+        delete pendingMediaResolvers[mediaPromiseId];
+        resolve(granted);
+      };
+    });
+
+    window.parent.postMessage({
+      type: 'requestMediaPermission',
+      constraints: constraints,
+      promiseId: mediaPromiseId,
+    }, '*');
+
+    return promise;
+  }
+
+  let originalGetUserMedia = realOriginalGetUserMedia;
+
+  function interceptGetUserMedia() {
+    if (navigator.mediaDevices) {
+      Object.defineProperty(navigator.mediaDevices, 'getUserMedia', {
+        value: function(constraints) {
+          return requestMediaPermissions(constraints).then((granted) => {
+            if (granted) {
+              if (originalGetUserMedia) {
+                return originalGetUserMedia(constraints);
+              } else {
+                throw new Error("Original getUserMedia not available.");
+              }
+            } else {
+              throw new DOMException('Permission denied', 'NotAllowedError');
+            }
+          });
+        },
+        writable: false,
+        configurable: false
+      });
+    }
+  }
+
+  interceptGetUserMedia();
+
+  const observer = new MutationObserver(function(mutationsList, observer) {
+    for (const mutation of mutationsList) {
+      if (mutation.type === 'reconfigured' && mutation.name === 'getUserMedia' && mutation.object === navigator.mediaDevices) {
+        interceptGetUserMedia();
+      } else if (mutation.type === 'attributes' && mutation.attributeName === 'getUserMedia' && mutation.target === navigator.mediaDevices) {
+        interceptGetUserMedia();
+      } else if (mutation.type === 'childList' && mutation.addedNodes) {
+        mutation.addedNodes.forEach(node => {
+          if (node === navigator.mediaDevices) {
+            interceptGetUserMedia();
+          }
+        });
+      }
+    }
+  });
+
+  function interceptSpeechRecognition() {
+    if (!window.SpeechRecognition && !window.webkitSpeechRecognition) {
+      return;
+    }
+
+    const OriginalSpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
+
+    const SpeechRecognitionWrapper = function(...args) {
+      const recognizer = new OriginalSpeechRecognition(...args);
+      const originalStart = recognizer.start.bind(recognizer);
+
+      recognizer.start = function() {
+        requestMediaPermissions({ audio: true }).then(granted => {
+          if (granted) {
+            originalStart();
+          } else {
+            const errorEvent = new SpeechRecognitionErrorEvent('error');
+            errorEvent.error = 'not-allowed'; // This is the standard error for permission denial.
+            recognizer.dispatchEvent(errorEvent);
+          }
+        });
+      };
+
+      return recognizer;
+    };
+
+    SpeechRecognitionWrapper.prototype = OriginalSpeechRecognition.prototype;
+    SpeechRecognitionWrapper.prototype.constructor = SpeechRecognitionWrapper;
+
+    if (window.SpeechRecognition) {
+      window.SpeechRecognition = SpeechRecognitionWrapper;
+    }
+    if (window.webkitSpeechRecognition) {
+      window.webkitSpeechRecognition = SpeechRecognitionWrapper;
+    }
+  }
+
+  interceptSpeechRecognition();
+
+  window.addEventListener('message', function(event) {
+    if (event.data) {
+      if (event.data.type === 'resolveMediaPermission') {
+        const { promiseId, granted } = event.data;
+        if (pendingMediaResolvers[promiseId]) {
+          pendingMediaResolvers[promiseId](granted);
+        }
+      }
+    }
+  });
+
+})();</script><script ws-interception-config="{&quot;parentOrigin&quot;:&quot;https://gemini.google.com&quot;,&quot;proxiedDomains&quot;:[]}" data-bard-client-injected="true">(function(){'use strict';var u=typeof Object.defineProperties=="function"?Object.defineProperty:function(b,d,e){if(b==Array.prototype||b==Object.prototype)return b;b[d]=e.value;return b};function v(b){b=["object"==typeof globalThis&&globalThis,b,"object"==typeof window&&window,"object"==typeof self&&self,"object"==typeof global&&global];for(var d=0;d<b.length;++d){var e=b[d];if(e&&e.Math==Math)return e}throw Error("Cannot find global object");}var w=v(this);
+function y(b,d){if(d)a:{var e=w;b=b.split(".");for(var h=0;h<b.length-1;h++){var k=b[h];if(!(k in e))break a;e=e[k]}b=b[b.length-1];h=e[b];d=d(h);d!=h&&d!=null&&u(e,b,{configurable:!0,writable:!0,value:d})}}function z(b){function d(h){return b.next(h)}function e(h){return b.throw(h)}return new Promise(function(h,k){function m(n){n.done?h(n.value):Promise.resolve(n.value).then(d,e).then(m,k)}m(b.next())})}y("globalThis",function(b){return b||w});/*
+
+ Copyright The Closure Library Authors.
+ SPDX-License-Identifier: Apache-2.0
+*/
+function A(b,d){function e(){}e.prototype=d.prototype;b.i=d.prototype;b.prototype=new e;b.prototype.constructor=b;b.h=function(h,k,m){for(var n=Array(arguments.length-2),p=2;p<arguments.length;p++)n[p-2]=arguments[p];return d.prototype[k].apply(h,n)}};function B(b,d,e="*"){function h(a){if(typeof a==="string")return F.encode(a).buffer;if(a instanceof ArrayBuffer)return a.slice(0);if(ArrayBuffer.isView(a))return a.buffer.slice(a.byteOffset,a.byteOffset+a.byteLength);throw Error("Invalid data type");}function k(a){a=h(a);var f={type:"send",data:new Uint8Array(a)},g;(g=r)==null||g.postMessage(f,[a])}function m(){if(!r)throw Error("Data port not captured yet.");r.onmessage=a=>{if(a.data.type==="message"){a=new MessageEvent("message",{data:G.decode(a.data.data)});
+let f;(f=c.onmessage)==null||f.call(c,a);c.dispatchEvent(a)}}}function n(){if(!t)throw Error("Control port not captured yet.");t.onmessage=a=>{switch(a.data.type){case "open":l=1;var f=new Event("open"),g;(g=c.onopen)==null||g.call(c,f);c.dispatchEvent(f);q.forEach(H=>{k(H)});q=[];break;case "close":g=a.data;l=3;g=new CloseEvent("close",{code:g.code,reason:g.reason,wasClean:g.wasClean});(f=c.onclose)==null||f.call(c,g);c.dispatchEvent(g);break;case "error":l=3;f=new Event("error");let x;(x=c.onerror)==
+null||x.call(c,f);c.dispatchEvent(f)}}}function p(a){return z(function*(){var f=new MessageChannel;t=f.port1;var g=new MessageChannel;r=g.port1;n();m();window.parent.postMessage({type:"websocket_open",portOrdering:["control","data"],url:b,protocols:a||[],connectionId:I},e,[f.port2,g.port2])}())}var c=Reflect.construct(EventTarget,[],new.target);c.CONNECTING=0;c.OPEN=1;c.CLOSING=2;c.CLOSED=3;c.url=b;c.binaryType="arraybuffer";c.protocol="";c.extensions="";var l=0,t=null,r=null,q=[],F=new TextEncoder,
+G=new TextDecoder;c.onopen=null;c.onmessage=null;c.onclose=null;c.onerror=null;Object.defineProperty(c,"readyState",{get:()=>l,enumerable:!0,configurable:!0});Object.defineProperty(c,"bufferedAmount",{get:()=>{var a=0;q.forEach(f=>{a+=typeof f==="string"?f.length:f.byteLength});return a},enumerable:!0,configurable:!0});var I=function(){var a;return((a=globalThis.crypto)==null?0:a.randomUUID)?globalThis.crypto.randomUUID():"xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx".replace(/[xy]/g,f=>{var g=Math.random()*
+16|0;return(f==="x"?g:g&3|8).toString(16)})}();c.send=a=>{if(l===1)a instanceof Blob?a.arrayBuffer().then(f=>{k(f)}):k(a);else if(l===0)if(typeof a==="string")q.push(a);else if(a instanceof ArrayBuffer||ArrayBuffer.isView(a))q.push(h(a));else throw Error("Sending Blob is not supported before the connection is open.");else console.debug("WebSocket send called in CLOSING or CLOSED state; ignored.")};c.close=(a=1E3,f="")=>{if(l!==2&&l!==3){l=2;a={type:"close",code:a,reason:f,wasClean:a===1E3};var g;
+(g=t)==null||g.postMessage(a)}};Promise.resolve().then(()=>p(d));return c}A(B,EventTarget);var C=document.currentScript,D=C==null?void 0:C.getAttribute("ws-interception-config");if(!D)throw Error("WebSocket Interceptor: Missing ws-interception-config attribute in the script tag.");var E=JSON.parse(D);if(!E.parentOrigin||typeof E.parentOrigin!=="string")throw Error("WebSocket Interceptor: Invalid parentOrigin in ws-interception-config");
+(function(b){var d=Object.getOwnPropertyDescriptor(window,"WebSocket");if(!d||d.writable||d.configurable)d=Object.assign(function(e,h){try{let k=(new URL(e)).hostname;if(b.proxiedDomains.some(m=>k===m||k.endsWith(`.${m}`)))return new B(e,h,b.parentOrigin)}catch(k){throw window.parent.postMessage({type:"websocket_blocked",url:e,reason:"blocked_invalid_url"},b.parentOrigin),new DOMException(`WebSocket connection to '${e}' is not allowed in Canvas.`,"SecurityError");}window.parent.postMessage({type:"websocket_blocked",
+url:e,reason:"blocked_domain_not_allowlisted"},b.parentOrigin);throw new DOMException(`WebSocket connection to '${e}' is not allowed in Canvas.`,"SecurityError");},{CONNECTING:0,OPEN:1,CLOSING:2,CLOSED:3}),Object.defineProperty(window,"WebSocket",{value:d,writable:!1,configurable:!1})})({proxiedDomains:E.proxiedDomains||[],parentOrigin:E.parentOrigin});}).call(this);
+</script><script data-bard-client-injected="true">((function(modelInformation) {
+  const originalFetch = window.fetch;
+  // TODO: b/421908508 - Move these out of the script and match all generative AI model calls.
+  let googleLlmBaseApiUrls = [
+    'https://generativelanguage.googleapis.com/v1beta/models/' + modelInformation.textModelName + ':streamGenerateContent',
+    'https://generativelanguage.googleapis.com/v1beta/models/' + modelInformation.textModelName + ':generateContent',
+    'https://generativelanguage.googleapis.com/v1beta/models/' + modelInformation.imageModelName + ':predict',
+    'https://generativelanguage.googleapis.com/v1beta/models/' + modelInformation.imageModelName + ':predictLongRunning',
+    'https://generativelanguage.googleapis.com/v1beta/models/' + modelInformation.imageEditModelName + ':generateContent',
+    'https://generativelanguage.googleapis.com/v1beta/models/' + modelInformation.imageTransformModelName + ':generateContent',
+    'https://generativelanguage.googleapis.com/v1beta/models/' + modelInformation.videoModelName + ':predict',
+    'https://generativelanguage.googleapis.com/v1beta/models/' + modelInformation.videoModelName + ':predictLongRunning',
+    'https://generativelanguage.googleapis.com/v1beta/models/' + modelInformation.ttsModelName + ':generateContent',
+  ];
+  modelInformation.deprecatedTextModelNames.forEach((modelName) => {
+    googleLlmBaseApiUrls.push(
+      'https://generativelanguage.googleapis.com/v1beta/models/' + modelName + ':streamGenerateContent',
+      'https://generativelanguage.googleapis.com/v1beta/models/' + modelName + ':generateContent',
+    );
+  });
+  modelInformation.deprecatedImageModelNames.forEach((modelName) => {
+    googleLlmBaseApiUrls.push(
+      'https://generativelanguage.googleapis.com/v1beta/models/' + modelName + ':predict',
+      'https://generativelanguage.googleapis.com/v1beta/models/' + modelName + ':predictLongRunning',
+      'https://generativelanguage.googleapis.com/v1beta/models/' + modelName + ':generateContent',
+      'https://generativelanguage.googleapis.com/v1beta/models/' + modelName + ':streamGenerateContent',
+    );
+  });
+  modelInformation.deprecatedGenerateImageModelNames.forEach((modelName) => {
+    googleLlmBaseApiUrls.push(
+      'https://generativelanguage.googleapis.com/v1beta/models/' + modelName + ':generateContent',
+      'https://generativelanguage.googleapis.com/v1beta/models/' + modelName + ':streamGenerateContent',
+    );
+  });
+  modelInformation.deprecatedImageTransformModelNames.forEach((modelName) => {
+    googleLlmBaseApiUrls.push(
+      'https://generativelanguage.googleapis.com/v1beta/models/' + modelName + ':generateContent',
+      'https://generativelanguage.googleapis.com/v1beta/models/' + modelName + ':streamGenerateContent',
+    );
+  });
+
+  const pendingFetchResolvers = {};
+  let nextPromiseId = 0;
+
+  function handleStringInput(input, optionsArgument) {
+    const actualUrl = input;
+    const fetchCallArgs = [actualUrl, optionsArgument];
+    const effectiveOptions = optionsArgument || {};
+    const bodyForApiKeyCheck = effectiveOptions.body;
+    const bodyForPostMessage = effectiveOptions.body;
+    return { actualUrl, fetchCallArgs, effectiveOptions, bodyForApiKeyCheck, bodyForPostMessage };
+  }
+
+  function handleRequestInput(input, optionsArgument) {
+    const actualUrl = input.url;
+    const fetchCallArgs = [input, optionsArgument];
+    const effectiveOptions = { method: input.method, headers: new Headers(input.headers) };
+    let bodyForApiKeyCheck;
+    let bodyForPostMessage;
+
+    if (optionsArgument) {
+      if (optionsArgument.method) effectiveOptions.method = optionsArgument.method;
+      if (optionsArgument.headers) effectiveOptions.headers = new Headers(optionsArgument.headers);
+      if ('body' in optionsArgument) {
+        bodyForApiKeyCheck = optionsArgument.body;
+        bodyForPostMessage = optionsArgument.body;
+      } else {
+        bodyForApiKeyCheck = undefined;
+        bodyForPostMessage = input.body;
+      }
+    } else {
+      bodyForApiKeyCheck = undefined;
+      bodyForPostMessage = input.body;
+    }
+    return { actualUrl, fetchCallArgs, effectiveOptions, bodyForApiKeyCheck, bodyForPostMessage };
+  }
+
+  window.fetch = function(input, optionsArgument) {
+    let actualUrl;
+    let fetchCallArgs;
+    let effectiveOptions = {};
+    let bodyForApiKeyCheck;
+    let bodyForPostMessage;
+
+    if (typeof input === 'string') {
+      ({actualUrl, fetchCallArgs, effectiveOptions, bodyForApiKeyCheck, bodyForPostMessage} = handleStringInput(input, optionsArgument));
+    } else if (input instanceof Request) {
+      ({actualUrl, fetchCallArgs, effectiveOptions, bodyForApiKeyCheck, bodyForPostMessage} = handleRequestInput(input, optionsArgument));
+    } else {
+      return originalFetch.apply(window, [input, optionsArgument]);
+    }
+
+    effectiveOptions.method = effectiveOptions.method || 'GET';
+    if (!effectiveOptions.headers) {
+      effectiveOptions.headers = new Headers();
+    }
+
+
+    if (typeof actualUrl === 'string' && googleLlmBaseApiUrls.some((url) => actualUrl.startsWith(url))) {
+      let apiKeyIsNull = true;
+
+      const regex = new RegExp("models/([^:]+)");
+      const modelNameMatch = actualUrl.match(regex);
+      const modelName = modelNameMatch ? modelNameMatch[1] : 'unspecified';
+
+
+      try {
+        const urlObject = new URL(actualUrl);  // Use URL object for robust parsing
+        const apiKeyParam = urlObject.searchParams.get('key');
+        if (apiKeyParam) {
+          apiKeyIsNull = false;
+        }
+      } catch (e) {
+        // Continue checks even if URL parsing fails
+      }
+
+      if (apiKeyIsNull && effectiveOptions.headers) {
+        const h = new Headers(effectiveOptions.headers);
+        const apiKeyHeaderValue = h.get('X-API-Key') || h.get('x-api-key');
+        if (apiKeyHeaderValue) {
+          apiKeyIsNull = false;
+          return originalFetch.apply(window, fetchCallArgs);
+        }
+      }
+
+      if (apiKeyIsNull && effectiveOptions.method && ['POST', 'PUT', 'PATCH'].includes(effectiveOptions.method.toUpperCase()) && typeof bodyForApiKeyCheck === 'string') {
+        try {
+          const bodyData = JSON.parse(bodyForApiKeyCheck);
+          if (bodyData && bodyData.apiKey) {
+            apiKeyIsNull = false;
+            return originalFetch.apply(window, fetchCallArgs);
+          }
+        } catch (e) {
+          // Ignore JSON parsing errors
+        }
+      }
+
+      if(apiKeyIsNull) {
+        const promiseId = nextPromiseId++;
+        const promise = new Promise((resolve) => {
+          pendingFetchResolvers[promiseId] = (resolvedResponse) => {
+            delete pendingFetchResolvers[promiseId];
+            resolve(resolvedResponse);
+          };
+        });
+
+        let serializedBodyForPostMessage;
+        if (typeof bodyForPostMessage === 'string' || bodyForPostMessage == null) {
+            serializedBodyForPostMessage = bodyForPostMessage;
+        } else if (bodyForPostMessage instanceof ReadableStream) {
+            serializedBodyForPostMessage = null;
+        } else {
+            try {
+                serializedBodyForPostMessage = JSON.stringify(bodyForPostMessage);
+            } catch (e) {
+                serializedBodyForPostMessage = null;
+            }
+        }
+
+        const messageOptions = {
+            method: effectiveOptions.method,
+            headers: Object.fromEntries(new Headers(effectiveOptions.headers).entries()),
+            body: serializedBodyForPostMessage
+        };
+
+        window.parent.postMessage({
+          type: 'requestFetch',
+          url: actualUrl,
+          modelName: modelName,
+          options: messageOptions,
+          promiseId: promiseId,
+        }, '*');
+
+        return promise;
+      }
+      return originalFetch.apply(window, fetchCallArgs);
+    }
+    return originalFetch.apply(window, fetchCallArgs);
+  };
+
+  window.addEventListener('message', function(event) {
+    if (event.data && event.data.type === 'resolveFetch') {
+      const { promiseId, response } = event.data;
+      if (pendingFetchResolvers[promiseId]) {
+        try {
+          const reconstructedResponse = new Response(response.body, {
+            status: response.status,
+            statusText: response.statusText,
+            headers: new Headers(response.headers),
+          });
+          pendingFetchResolvers[promiseId](reconstructedResponse);
+        } catch (error) {
+          pendingFetchResolvers[promiseId](new Response(null, { status: 500, statusText: "Interceptor Response Reconstruction Error" }));
+        }
+      }
+    }
+  });
+
+}))({"textModelName":"gemini-3.5-flash-lite","imageModelName":"imagen-4.0-generate-001","imageEditModelName":"gemini-3.1-flash-image","imageTransformModelName":"gemini-3-pro-image","videoModelName":"veo-2.0-generate-001","ttsModelName":"gemini-2.5-flash-preview-tts","deprecatedTextModelNames":["gemini-2.0-flash","gemini-2.5-flash","gemini-2.5-flash-preview-04-17","gemini-2.5-flash-preview-05-20","gemini-2.5-flash-preview-09-2025","gemini-3-flash-preview","gemini-3.8-flash"],"deprecatedImageModelNames":["imagen-3.0-generate-001","imagen-3.0-generate-002"],"deprecatedGenerateImageModelNames":["gemini-2.5-flash-image-preview","gemini-2.5-flash-image","gemini-3.1-flash-image-preview"],"deprecatedImageTransformModelNames":["gemini-3-pro-image-preview-11-2025"]})</script><script data-bard-client-injected="true">(function() {
+  const OVERLAY_SELECTOR =
+    'dialog[open], [role="dialog"], [role="alertdialog"], [role="menu"], [role="listbox"], [role="combobox"]';
+
+  function isVisibleOverlay(element) {
+    if (element.closest('[hidden], [aria-hidden="true"], [inert]')) {
+      return false;
+    }
+    if (window.getComputedStyle(element).visibility === 'hidden') {
+      return false;
+    }
+    for (let cur = element; cur; cur = cur.parentElement) {
+      if (window.getComputedStyle(cur).display === 'none') {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  function hasOpenOverlay() {
+    const candidates = document.querySelectorAll(OVERLAY_SELECTOR);
+    for (let i = 0; i < candidates.length; i++) {
+      if (isVisibleOverlay(candidates[i])) {
+        return true;
+      }
+    }
+    try {
+      if (document.querySelector('[popover]:popover-open')) {
+        return true;
+      }
+    } catch (e) {
+      // Ignore engines that do not support :popover-open.
+    }
+    return false;
+  }
+
+  function isNonEmptySearchInput(target) {
+    return (
+      Boolean(target) &&
+      target.tagName === 'INPUT' &&
+      typeof target.type === 'string' &&
+      target.type.toLowerCase() === 'search' &&
+      typeof target.value === 'string' &&
+      target.value.length > 0
+    );
+  }
+
+  function shouldIgnoreEscape(event) {
+    return (
+      event.key !== 'Escape' ||
+      event.altKey ||
+      event.ctrlKey ||
+      event.metaKey ||
+      event.shiftKey ||
+      event.isComposing ||
+      event.repeat ||
+      event.keyCode === 229 ||
+      isNonEmptySearchInput(event.target)
+    );
+  }
+
+  let shouldIgnoreCaptureState = false;
+
+  window.addEventListener(
+    'keydown',
+    function(event) {
+      if (event.key === 'Escape') {
+        shouldIgnoreCaptureState =
+          hasOpenOverlay() || isNonEmptySearchInput(event.target);
+      }
+    },
+    {capture: true},
+  );
+
+  window.addEventListener('keydown', function(event) {
+    if (
+      shouldIgnoreEscape(event) ||
+      event.defaultPrevented ||
+      shouldIgnoreCaptureState
+    ) {
+      return;
+    }
+    const wasBlockedOnCapture = shouldIgnoreCaptureState;
+    queueMicrotask(function() {
+      if (event.defaultPrevented || wasBlockedOnCapture) {
+        return;
+      }
+      if (window.parent && window.parent !== window) {
+        window.parent.postMessage({'type': 'escapeKey'}, '*');
+      }
+    });
+  });
+})();</script><script data-bard-client-injected="true">(function() {
+  function normalizeSlug(str) {
+    try {
+      return str
+        .trim()
+        .toLowerCase()
+        .replace(/[^p{L}p{N}s_-]/gu, '')
+        .replace(/s+/g, '-');
+    } catch (e) {
+      return str
+        .trim()
+        .toLowerCase()
+        .replace(/[^a-z0-9s_-]/g, '')
+        .replace(/s+/g, '-');
+    }
+  }
+
+  function findTargetElement(hash) {
+    if (!hash || hash === '#') {
+      return null;
+    }
+    const rawId = hash.startsWith('#') ? hash.slice(1) : hash;
+    let decodedId = rawId;
+    try {
+      decodedId = decodeURIComponent(rawId);
+    } catch (e) {
+      // Ignore URI malformed errors.
+    }
+
+    // 1. Direct ID match (raw and decoded).
+    let target = document.getElementById(rawId) || document.getElementById(decodedId);
+    if (target) {
+      return target;
+    }
+
+    // 2. Name attribute match (<a name="...">).
+    try {
+      if (typeof CSS !== 'undefined' && CSS.escape) {
+        target =
+          document.querySelector('[name="' + CSS.escape(rawId) + '"]') ||
+          document.querySelector('[name="' + CSS.escape(decodedId) + '"]');
+      } else {
+        const namedElements = document.getElementsByName(rawId);
+        if (namedElements && namedElements.length > 0) {
+          return namedElements[0];
+        }
+      }
+    } catch (e) {
+      // Ignore querySelector syntax errors.
+    }
+    if (target) {
+      return target;
+    }
+
+    // 3. Match heading text by slug (for Markdown TOCs where headings lack explicit IDs).
+    const targetSlug = normalizeSlug(decodedId);
+    if (targetSlug) {
+      for (const heading of document.querySelectorAll('h1, h2, h3, h4, h5, h6')) {
+        if (normalizeSlug(heading.textContent || '') === targetSlug) {
+          return heading;
+        }
+      }
+    }
+
+    return null;
+  }
+
+  document.addEventListener('click', function(event) {
+    const target = event.target;
+    const anchor = target && typeof target.closest === 'function' ? target.closest('a') : null;
+    if (!anchor) {
+      return;
+    }
+
+    const href = anchor.getAttribute('href');
+    if (
+      !href ||
+      href.trim().toLowerCase().startsWith('javascript:') ||
+      anchor.hasAttribute('download')
+    ) {
+      return;
+    }
+
+    // Check if the link is an in-page hash / anchor link.
+    if (href.startsWith('#')) {
+      event.preventDefault();
+      const targetElement = findTargetElement(href);
+      if (targetElement) {
+        targetElement.scrollIntoView({behavior: 'smooth', block: 'start'});
+      }
+      return;
+    }
+
+    // Check if the URL has the same origin/pathname but with a hash.
+    try {
+      const url = new URL(anchor.href, window.location.href);
+      if (
+        url.hash &&
+        url.origin === window.location.origin &&
+        url.pathname === window.location.pathname
+      ) {
+        event.preventDefault();
+        const targetElement = findTargetElement(url.hash);
+        if (targetElement) {
+          targetElement.scrollIntoView({behavior: 'smooth', block: 'start'});
+        }
+        return;
+      }
+    } catch (e) {
+      // Fall through if URL parsing fails.
+    }
+
+    // For all external or full navigation links, prevent iframe-level navigation
+    // (which breaks in AGSA WebView or sandboxed iframes) and ensure they open
+    // safely in a new tab/window.
+    if (anchor.target !== '_blank') {
+      event.preventDefault();
+      window.open(anchor.href, '_blank', 'noopener,noreferrer');
+    }
+  }, {capture: true});
+})();</script><script data-bard-client-injected="true">(function(){'use strict';function a(){window.parent.postMessage({type:"interaction"},"*")}window.addEventListener("click",a,{capture:!0,passive:!0});window.addEventListener("touchstart",a,{capture:!0,passive:!0});window.addEventListener("keydown",a,{capture:!0,passive:!0});}).call(this);
+</script><script data-bard-client-injected="true">(function() {
+  const originalConsoleLog = console.log;
+  const originalConsoleError = console.error;
+
+    /**
+   * Normalizes an error event or a promise rejection reason into a structured error object.
+   * @param {*} errorEventOrReason The error object or reason.
+   * @return {object} Structured error data { message, name, stack }.
+   */
+  function getErrorObject(errorEventOrReason) {
+    if (errorEventOrReason instanceof Error) {
+      return {
+        message: errorEventOrReason.message,
+        name: errorEventOrReason.name,
+        stack: errorEventOrReason.stack,
+      };
+    }
+    // Fallback for non-Error objects.
+    try {
+      return {
+        message: JSON.stringify(errorEventOrReason),
+        name: 'UnknownErrorType',
+        stack: null,
+      };
+    } catch (e) {
+      return {
+        message: String(errorEventOrReason),
+        name: 'UnknownErrorTypeNonStringifiable',
+        stack: null,
+      };
+    }
+  }
+
+  /**
+   * Converts an array of arguments (from log/error) into a single string.
+   * Handles Error objects specially to include their message and stack.
+   * @param {Array<*>} args - Arguments passed to console methods.
+   * @return {string} A string representation of the arguments.
+   */
+  function stringifyArgs(args) {
+    return args
+      .map((arg) => {
+        if (arg instanceof Error) {
+          const {message, stack} = arg;
+          return `Error: ${message}${stack ? ('\nStack: ' + stack) : ''}`;
+        }
+        if (typeof arg === 'object' && arg !== null) {
+          try {
+            return JSON.stringify(arg);
+          } catch (error) {
+            return '[Circular Object]';
+          }
+        } else {
+          return String(arg);
+        }
+      })
+      .join(' ');
+  }
+
+  console.log = function(...args) {
+    const logString = stringifyArgs(args);
+    window.parent.postMessage({ type: 'log', message: logString }, '*');
+    originalConsoleLog.apply(console, args);
+  };
+
+  console.error = function(...args) {
+    let errorData;
+    if (args.length > 0 && args[0] instanceof Error) {
+      const err = args[0];
+      // If the first arg is an Error, capture its details.
+      errorData = {
+        type: 'error',
+        source: 'CONSOLE_ERROR',
+        ...getErrorObject(err),
+        rawArgsString: stringifyArgs(args.slice(1)),
+        timestamp: new Date().toISOString(),
+      };
+    } else {
+      // If not an Error object, treat all args as a general error message.
+      errorData = {
+        type: 'error',
+        source: 'CONSOLE_ERROR',
+        message: stringifyArgs(args),
+        name: 'ConsoleLoggedError',
+        stack: null,
+        timestamp: new Date().toISOString(),
+      };
+    }
+    window.parent.postMessage(errorData, '*');
+    originalConsoleError.apply(console, args);
+  };
+
+  // Listen for global unhandled synchronous errors.
+  window.addEventListener('error', function(event) {
+    const errorDetails = event.error ? getErrorObject(event.error) : {
+      message: event.message,
+      name: 'GlobalError',
+      stack: null,
+      filename: event.filename,
+      lineno: event.lineno,
+      colno: event.colno,
+    };
+
+    window.parent.postMessage({
+      type: 'error',
+      source: 'global',
+      ...errorDetails,
+      message: errorDetails.message || event.message,
+      timestamp: new Date().toISOString(),
+    }, '*');
+  });
+
+  // Listen for unhandled promise rejections (asynchronous errors).
+  window.addEventListener('unhandledrejection', function(event) {
+    const errorDetails = getErrorObject(event.reason);
+
+    window.parent.postMessage({
+      type: 'error',
+      source: 'unhandledrejection',
+      ...errorDetails,
+      message: errorDetails.message || 'Unhandled Promise Rejection',
+      timestamp: new Date().toISOString(),
+    }, '*');
+  });
+
+})();</script>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Espace Candidat — Recrutement Sans Concours des 11 015 Enseignants</title>
+    <title>RECRUTEMENT SANS CONCOURS DES 11015 ENSEIGNANTS</title>
     <script src="https://cdn.tailwindcss.com"></script>
-    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800;900&display=swap" rel="stylesheet">
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&amp;display=swap" rel="stylesheet">
+    <script src="https://unpkg.com/lucide@latest" crossorigin="anonymous"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js" crossorigin="anonymous"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js" crossorigin="anonymous"></script>
     <style>
-        body { font-family: 'Inter', sans-serif; }
+        body {
+            font-family: 'Inter', sans-serif;
+            background-color: #f8fafc;
+        }
+        .table-container::-webkit-scrollbar {
+            height: 8px;
+            width: 8px;
+        }
+        .table-container::-webkit-scrollbar-track {
+            background: #f1f5f9;
+        }
+        .table-container::-webkit-scrollbar-thumb {
+            background: #cbd5e1;
+            border-radius: 4px;
+        }
         @media print {
             .no-print { display: none !important; }
-            body { background: white !important; }
+            body { background: white; }
         }
     </style>
-</head>
-<body class="bg-slate-100 text-slate-900 min-h-screen flex flex-col">
+<style>*, ::before, ::after{--tw-border-spacing-x:0;--tw-border-spacing-y:0;--tw-translate-x:0;--tw-translate-y:0;--tw-rotate:0;--tw-skew-x:0;--tw-skew-y:0;--tw-scale-x:1;--tw-scale-y:1;--tw-pan-x: ;--tw-pan-y: ;--tw-pinch-zoom: ;--tw-scroll-snap-strictness:proximity;--tw-gradient-from-position: ;--tw-gradient-via-position: ;--tw-gradient-to-position: ;--tw-ordinal: ;--tw-slashed-zero: ;--tw-numeric-figure: ;--tw-numeric-spacing: ;--tw-numeric-fraction: ;--tw-ring-inset: ;--tw-ring-offset-width:0px;--tw-ring-offset-color:#fff;--tw-ring-color:rgb(59 130 246 / 0.5);--tw-ring-offset-shadow:0 0 #0000;--tw-ring-shadow:0 0 #0000;--tw-shadow:0 0 #0000;--tw-shadow-colored:0 0 #0000;--tw-blur: ;--tw-brightness: ;--tw-contrast: ;--tw-grayscale: ;--tw-hue-rotate: ;--tw-invert: ;--tw-saturate: ;--tw-sepia: ;--tw-drop-shadow: ;--tw-backdrop-blur: ;--tw-backdrop-brightness: ;--tw-backdrop-contrast: ;--tw-backdrop-grayscale: ;--tw-backdrop-hue-rotate: ;--tw-backdrop-invert: ;--tw-backdrop-opacity: ;--tw-backdrop-saturate: ;--tw-backdrop-sepia: ;--tw-contain-size: ;--tw-contain-layout: ;--tw-contain-paint: ;--tw-contain-style: }::backdrop{--tw-border-spacing-x:0;--tw-border-spacing-y:0;--tw-translate-x:0;--tw-translate-y:0;--tw-rotate:0;--tw-skew-x:0;--tw-skew-y:0;--tw-scale-x:1;--tw-scale-y:1;--tw-pan-x: ;--tw-pan-y: ;--tw-pinch-zoom: ;--tw-scroll-snap-strictness:proximity;--tw-gradient-from-position: ;--tw-gradient-via-position: ;--tw-gradient-to-position: ;--tw-ordinal: ;--tw-slashed-zero: ;--tw-numeric-figure: ;--tw-numeric-spacing: ;--tw-numeric-fraction: ;--tw-ring-inset: ;--tw-ring-offset-width:0px;--tw-ring-offset-color:#fff;--tw-ring-color:rgb(59 130 246 / 0.5);--tw-ring-offset-shadow:0 0 #0000;--tw-ring-shadow:0 0 #0000;--tw-shadow:0 0 #0000;--tw-shadow-colored:0 0 #0000;--tw-blur: ;--tw-brightness: ;--tw-contrast: ;--tw-grayscale: ;--tw-hue-rotate: ;--tw-invert: ;--tw-saturate: ;--tw-sepia: ;--tw-drop-shadow: ;--tw-backdrop-blur: ;--tw-backdrop-brightness: ;--tw-backdrop-contrast: ;--tw-backdrop-grayscale: ;--tw-backdrop-hue-rotate: ;--tw-backdrop-invert: ;--tw-backdrop-opacity: ;--tw-backdrop-saturate: ;--tw-backdrop-sepia: ;--tw-contain-size: ;--tw-contain-layout: ;--tw-contain-paint: ;--tw-contain-style: }/* ! tailwindcss v3.4.17 | MIT License | https://tailwindcss.com */*,::after,::before{box-sizing:border-box;border-width:0;border-style:solid;border-color:#e5e7eb}::after,::before{--tw-content:''}:host,html{line-height:1.5;-webkit-text-size-adjust:100%;-moz-tab-size:4;tab-size:4;font-family:ui-sans-serif, system-ui, sans-serif, "Apple Color Emoji", "Segoe UI Emoji", "Segoe UI Symbol", "Noto Color Emoji";font-feature-settings:normal;font-variation-settings:normal;-webkit-tap-highlight-color:transparent}body{margin:0;line-height:inherit}hr{height:0;color:inherit;border-top-width:1px}abbr:where([title]){-webkit-text-decoration:underline dotted;text-decoration:underline dotted}h1,h2,h3,h4,h5,h6{font-size:inherit;font-weight:inherit}a{color:inherit;text-decoration:inherit}b,strong{font-weight:bolder}code,kbd,pre,samp{font-family:ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace;font-feature-settings:normal;font-variation-settings:normal;font-size:1em}small{font-size:80%}sub,sup{font-size:75%;line-height:0;position:relative;vertical-align:baseline}sub{bottom:-.25em}sup{top:-.5em}table{text-indent:0;border-color:inherit;border-collapse:collapse}button,input,optgroup,select,textarea{font-family:inherit;font-feature-settings:inherit;font-variation-settings:inherit;font-size:100%;font-weight:inherit;line-height:inherit;letter-spacing:inherit;color:inherit;margin:0;padding:0}button,select{text-transform:none}button,input:where([type=button]),input:where([type=reset]),input:where([type=submit]){-webkit-appearance:button;background-color:transparent;background-image:none}:-moz-focusring{outline:auto}:-moz-ui-invalid{box-shadow:none}progress{vertical-align:baseline}::-webkit-inner-spin-button,::-webkit-outer-spin-button{height:auto}[type=search]{-webkit-appearance:textfield;outline-offset:-2px}::-webkit-search-decoration{-webkit-appearance:none}::-webkit-file-upload-button{-webkit-appearance:button;font:inherit}summary{display:list-item}blockquote,dd,dl,figure,h1,h2,h3,h4,h5,h6,hr,p,pre{margin:0}fieldset{margin:0;padding:0}legend{padding:0}menu,ol,ul{list-style:none;margin:0;padding:0}dialog{padding:0}textarea{resize:vertical}input::placeholder,textarea::placeholder{opacity:1;color:#9ca3af}[role=button],button{cursor:pointer}:disabled{cursor:default}audio,canvas,embed,iframe,img,object,svg,video{display:block;vertical-align:middle}img,video{max-width:100%;height:auto}[hidden]:where(:not([hidden=until-found])){display:none}.pointer-events-none{pointer-events:none}.fixed{position:fixed}.absolute{position:absolute}.relative{position:relative}.sticky{position:sticky}.inset-0{inset:0px}.bottom-4{bottom:1rem}.left-3\.5{left:0.875rem}.right-4{right:1rem}.top-0{top:0px}.top-1\/2{top:50%}.z-30{z-index:30}.z-50{z-index:50}.mx-auto{margin-left:auto;margin-right:auto}.mb-1{margin-bottom:0.25rem}.mb-2{margin-bottom:0.5rem}.mb-3{margin-bottom:0.75rem}.mt-0\.5{margin-top:0.125rem}.mt-1{margin-top:0.25rem}.mt-auto{margin-top:auto}.block{display:block}.flex{display:flex}.inline-flex{display:inline-flex}.grid{display:grid}.hidden{display:none}.h-1\.5{height:0.375rem}.h-10{height:2.5rem}.h-11{height:2.75rem}.h-12{height:3rem}.h-3{height:0.75rem}.h-3\.5{height:0.875rem}.h-4{height:1rem}.h-5{height:1.25rem}.h-6{height:1.5rem}.h-full{height:100%}.min-h-screen{min-height:100vh}.w-10{width:2.5rem}.w-11{width:2.75rem}.w-12{width:3rem}.w-3\.5{width:0.875rem}.w-4{width:1rem}.w-5{width:1.25rem}.w-6{width:1.5rem}.w-fit{width:-moz-fit-content;width:fit-content}.w-full{width:100%}.max-w-4xl{max-width:56rem}.max-w-7xl{max-width:80rem}.max-w-lg{max-width:32rem}.max-w-md{max-width:28rem}.max-w-sm{max-width:24rem}.max-w-xl{max-width:36rem}.flex-1{flex:1 1 0%}.shrink-0{flex-shrink:0}.border-collapse{border-collapse:collapse}.-translate-y-1\/2{--tw-translate-y:-50%;transform:translate(var(--tw-translate-x), var(--tw-translate-y)) rotate(var(--tw-rotate)) skewX(var(--tw-skew-x)) skewY(var(--tw-skew-y)) scaleX(var(--tw-scale-x)) scaleY(var(--tw-scale-y))}.translate-y-20{--tw-translate-y:5rem;transform:translate(var(--tw-translate-x), var(--tw-translate-y)) rotate(var(--tw-rotate)) skewX(var(--tw-skew-x)) skewY(var(--tw-skew-y)) scaleX(var(--tw-scale-x)) scaleY(var(--tw-scale-y))}.transform{transform:translate(var(--tw-translate-x), var(--tw-translate-y)) rotate(var(--tw-rotate)) skewX(var(--tw-skew-x)) skewY(var(--tw-skew-y)) scaleX(var(--tw-scale-x)) scaleY(var(--tw-scale-y))}@keyframes spin{to{transform:rotate(360deg)}}.animate-spin{animation:spin 1s linear infinite}.cursor-pointer{cursor:pointer}.grid-cols-1{grid-template-columns:repeat(1, minmax(0, 1fr))}.grid-cols-2{grid-template-columns:repeat(2, minmax(0, 1fr))}.flex-col{flex-direction:column}.flex-wrap{flex-wrap:wrap}.items-start{align-items:flex-start}.items-center{align-items:center}.justify-end{justify-content:flex-end}.justify-center{justify-content:center}.justify-between{justify-content:space-between}.gap-1\.5{gap:0.375rem}.gap-2{gap:0.5rem}.gap-2\.5{gap:0.625rem}.gap-3{gap:0.75rem}.gap-4{gap:1rem}.gap-1{gap:0.25rem}.space-y-1\.5 > :not([hidden]) ~ :not([hidden]){--tw-space-y-reverse:0;margin-top:calc(0.375rem * calc(1 - var(--tw-space-y-reverse)));margin-bottom:calc(0.375rem * var(--tw-space-y-reverse))}.space-y-3 > :not([hidden]) ~ :not([hidden]){--tw-space-y-reverse:0;margin-top:calc(0.75rem * calc(1 - var(--tw-space-y-reverse)));margin-bottom:calc(0.75rem * var(--tw-space-y-reverse))}.space-y-4 > :not([hidden]) ~ :not([hidden]){--tw-space-y-reverse:0;margin-top:calc(1rem * calc(1 - var(--tw-space-y-reverse)));margin-bottom:calc(1rem * var(--tw-space-y-reverse))}.space-y-5 > :not([hidden]) ~ :not([hidden]){--tw-space-y-reverse:0;margin-top:calc(1.25rem * calc(1 - var(--tw-space-y-reverse)));margin-bottom:calc(1.25rem * var(--tw-space-y-reverse))}.space-y-6 > :not([hidden]) ~ :not([hidden]){--tw-space-y-reverse:0;margin-top:calc(1.5rem * calc(1 - var(--tw-space-y-reverse)));margin-bottom:calc(1.5rem * var(--tw-space-y-reverse))}.divide-y > :not([hidden]) ~ :not([hidden]){--tw-divide-y-reverse:0;border-top-width:calc(1px * calc(1 - var(--tw-divide-y-reverse)));border-bottom-width:calc(1px * var(--tw-divide-y-reverse))}.divide-slate-100 > :not([hidden]) ~ :not([hidden]){--tw-divide-opacity:1;border-color:rgb(241 245 249 / var(--tw-divide-opacity, 1))}.overflow-hidden{overflow:hidden}.overflow-x-auto{overflow-x:auto}.whitespace-nowrap{white-space:nowrap}.rounded-2xl{border-radius:1rem}.rounded-3xl{border-radius:1.5rem}.rounded-full{border-radius:9999px}.rounded-lg{border-radius:0.5rem}.rounded-xl{border-radius:0.75rem}.rounded-l-lg{border-top-left-radius:0.5rem;border-bottom-left-radius:0.5rem}.rounded-r-lg{border-top-right-radius:0.5rem;border-bottom-right-radius:0.5rem}.border{border-width:1px}.border-b{border-bottom-width:1px}.border-l{border-left-width:1px}.border-r{border-right-width:1px}.border-t{border-top-width:1px}.border-blue-200{--tw-border-opacity:1;border-color:rgb(191 219 254 / var(--tw-border-opacity, 1))}.border-emerald-200{--tw-border-opacity:1;border-color:rgb(167 243 208 / var(--tw-border-opacity, 1))}.border-emerald-300{--tw-border-opacity:1;border-color:rgb(110 231 183 / var(--tw-border-opacity, 1))}.border-rose-200{--tw-border-opacity:1;border-color:rgb(254 205 211 / var(--tw-border-opacity, 1))}.border-slate-100{--tw-border-opacity:1;border-color:rgb(241 245 249 / var(--tw-border-opacity, 1))}.border-slate-200{--tw-border-opacity:1;border-color:rgb(226 232 240 / var(--tw-border-opacity, 1))}.border-slate-300{--tw-border-opacity:1;border-color:rgb(203 213 225 / var(--tw-border-opacity, 1))}.border-amber-200{--tw-border-opacity:1;border-color:rgb(253 230 138 / var(--tw-border-opacity, 1))}.bg-amber-50{--tw-bg-opacity:1;background-color:rgb(255 251 235 / var(--tw-bg-opacity, 1))}.bg-blue-50{--tw-bg-opacity:1;background-color:rgb(239 246 255 / var(--tw-bg-opacity, 1))}.bg-emerald-100{--tw-bg-opacity:1;background-color:rgb(209 250 229 / var(--tw-bg-opacity, 1))}.bg-emerald-50{--tw-bg-opacity:1;background-color:rgb(236 253 245 / var(--tw-bg-opacity, 1))}.bg-emerald-600{--tw-bg-opacity:1;background-color:rgb(5 150 105 / var(--tw-bg-opacity, 1))}.bg-emerald-700{--tw-bg-opacity:1;background-color:rgb(4 120 87 / var(--tw-bg-opacity, 1))}.bg-rose-50{--tw-bg-opacity:1;background-color:rgb(255 241 242 / var(--tw-bg-opacity, 1))}.bg-slate-100{--tw-bg-opacity:1;background-color:rgb(241 245 249 / var(--tw-bg-opacity, 1))}.bg-slate-50{--tw-bg-opacity:1;background-color:rgb(248 250 252 / var(--tw-bg-opacity, 1))}.bg-slate-50\/80{background-color:rgb(248 250 252 / 0.8)}.bg-slate-800{--tw-bg-opacity:1;background-color:rgb(30 41 59 / var(--tw-bg-opacity, 1))}.bg-slate-900{--tw-bg-opacity:1;background-color:rgb(15 23 42 / var(--tw-bg-opacity, 1))}.bg-slate-900\/50{background-color:rgb(15 23 42 / 0.5)}.bg-slate-900\/60{background-color:rgb(15 23 42 / 0.6)}.bg-white{--tw-bg-opacity:1;background-color:rgb(255 255 255 / var(--tw-bg-opacity, 1))}.bg-white\/15{background-color:rgb(255 255 255 / 0.15)}.bg-gradient-to-r{background-image:linear-gradient(to right, var(--tw-gradient-stops))}.from-emerald-800{--tw-gradient-from:#065f46 var(--tw-gradient-from-position);--tw-gradient-to:rgb(6 95 70 / 0) var(--tw-gradient-to-position);--tw-gradient-stops:var(--tw-gradient-from), var(--tw-gradient-to)}.from-orange-500{--tw-gradient-from:#f97316 var(--tw-gradient-from-position);--tw-gradient-to:rgb(249 115 22 / 0) var(--tw-gradient-to-position);--tw-gradient-stops:var(--tw-gradient-from), var(--tw-gradient-to)}.via-white{--tw-gradient-to:rgb(255 255 255 / 0)  var(--tw-gradient-to-position);--tw-gradient-stops:var(--tw-gradient-from), #fff var(--tw-gradient-via-position), var(--tw-gradient-to)}.to-emerald-600{--tw-gradient-to:#059669 var(--tw-gradient-to-position)}.to-emerald-700{--tw-gradient-to:#047857 var(--tw-gradient-to-position)}.p-1{padding:0.25rem}.p-1\.5{padding:0.375rem}.p-3\.5{padding:0.875rem}.p-4{padding:1rem}.p-6{padding:1.5rem}.px-2{padding-left:0.5rem;padding-right:0.5rem}.px-2\.5{padding-left:0.625rem;padding-right:0.625rem}.px-3{padding-left:0.75rem;padding-right:0.75rem}.px-3\.5{padding-left:0.875rem;padding-right:0.875rem}.px-4{padding-left:1rem;padding-right:1rem}.px-6{padding-left:1.5rem;padding-right:1.5rem}.py-1{padding-top:0.25rem;padding-bottom:0.25rem}.py-1\.5{padding-top:0.375rem;padding-bottom:0.375rem}.py-14{padding-top:3.5rem;padding-bottom:3.5rem}.py-2{padding-top:0.5rem;padding-bottom:0.5rem}.py-3{padding-top:0.75rem;padding-bottom:0.75rem}.py-3\.5{padding-top:0.875rem;padding-bottom:0.875rem}.py-4{padding-top:1rem;padding-bottom:1rem}.py-6{padding-top:1.5rem;padding-bottom:1.5rem}.py-8{padding-top:2rem;padding-bottom:2rem}.py-0\.5{padding-top:0.125rem;padding-bottom:0.125rem}.pl-10{padding-left:2.5rem}.pr-4{padding-right:1rem}.pt-1{padding-top:0.25rem}.pt-2{padding-top:0.5rem}.pt-3{padding-top:0.75rem}.pt-4{padding-top:1rem}.text-left{text-align:left}.text-center{text-align:center}.text-right{text-align:right}.font-mono{font-family:ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace}.text-2xl{font-size:1.5rem;line-height:2rem}.text-\[11px\]{font-size:11px}.text-base{font-size:1rem;line-height:1.5rem}.text-sm{font-size:0.875rem;line-height:1.25rem}.text-xl{font-size:1.25rem;line-height:1.75rem}.text-xs{font-size:0.75rem;line-height:1rem}.font-bold{font-weight:700}.font-extrabold{font-weight:800}.font-medium{font-weight:500}.font-semibold{font-weight:600}.uppercase{text-transform:uppercase}.leading-relaxed{line-height:1.625}.leading-snug{line-height:1.375}.tracking-tight{letter-spacing:-0.025em}.tracking-wider{letter-spacing:0.05em}.text-amber-600{--tw-text-opacity:1;color:rgb(217 119 6 / var(--tw-text-opacity, 1))}.text-blue-800{--tw-text-opacity:1;color:rgb(30 64 175 / var(--tw-text-opacity, 1))}.text-emerald-100{--tw-text-opacity:1;color:rgb(209 250 229 / var(--tw-text-opacity, 1))}.text-emerald-400{--tw-text-opacity:1;color:rgb(52 211 153 / var(--tw-text-opacity, 1))}.text-emerald-600{--tw-text-opacity:1;color:rgb(5 150 105 / var(--tw-text-opacity, 1))}.text-emerald-600\/80{color:rgb(5 150 105 / 0.8)}.text-emerald-700{--tw-text-opacity:1;color:rgb(4 120 87 / var(--tw-text-opacity, 1))}.text-emerald-800{--tw-text-opacity:1;color:rgb(6 95 70 / var(--tw-text-opacity, 1))}.text-rose-600{--tw-text-opacity:1;color:rgb(225 29 72 / var(--tw-text-opacity, 1))}.text-rose-700{--tw-text-opacity:1;color:rgb(190 18 60 / var(--tw-text-opacity, 1))}.text-slate-300{--tw-text-opacity:1;color:rgb(203 213 225 / var(--tw-text-opacity, 1))}.text-slate-400{--tw-text-opacity:1;color:rgb(148 163 184 / var(--tw-text-opacity, 1))}.text-slate-500{--tw-text-opacity:1;color:rgb(100 116 139 / var(--tw-text-opacity, 1))}.text-slate-600{--tw-text-opacity:1;color:rgb(71 85 105 / var(--tw-text-opacity, 1))}.text-slate-700{--tw-text-opacity:1;color:rgb(51 65 85 / var(--tw-text-opacity, 1))}.text-slate-800{--tw-text-opacity:1;color:rgb(30 41 59 / var(--tw-text-opacity, 1))}.text-slate-900{--tw-text-opacity:1;color:rgb(15 23 42 / var(--tw-text-opacity, 1))}.text-white{--tw-text-opacity:1;color:rgb(255 255 255 / var(--tw-text-opacity, 1))}.text-amber-700{--tw-text-opacity:1;color:rgb(180 83 9 / var(--tw-text-opacity, 1))}.antialiased{-webkit-font-smoothing:antialiased;-moz-osx-font-smoothing:grayscale}.opacity-0{opacity:0}.shadow-2xl{--tw-shadow:0 25px 50px -12px rgb(0 0 0 / 0.25);--tw-shadow-colored:0 25px 50px -12px var(--tw-shadow-color);box-shadow:var(--tw-ring-offset-shadow, 0 0 #0000), var(--tw-ring-shadow, 0 0 #0000), var(--tw-shadow)}.shadow-lg{--tw-shadow:0 10px 15px -3px rgb(0 0 0 / 0.1), 0 4px 6px -4px rgb(0 0 0 / 0.1);--tw-shadow-colored:0 10px 15px -3px var(--tw-shadow-color), 0 4px 6px -4px var(--tw-shadow-color);box-shadow:var(--tw-ring-offset-shadow, 0 0 #0000), var(--tw-ring-shadow, 0 0 #0000), var(--tw-shadow)}.shadow-sm{--tw-shadow:0 1px 2px 0 rgb(0 0 0 / 0.05);--tw-shadow-colored:0 1px 2px 0 var(--tw-shadow-color);box-shadow:var(--tw-ring-offset-shadow, 0 0 #0000), var(--tw-ring-shadow, 0 0 #0000), var(--tw-shadow)}.shadow-xl{--tw-shadow:0 20px 25px -5px rgb(0 0 0 / 0.1), 0 8px 10px -6px rgb(0 0 0 / 0.1);--tw-shadow-colored:0 20px 25px -5px var(--tw-shadow-color), 0 8px 10px -6px var(--tw-shadow-color);box-shadow:var(--tw-ring-offset-shadow, 0 0 #0000), var(--tw-ring-shadow, 0 0 #0000), var(--tw-shadow)}.transition{transition-property:color, background-color, border-color, fill, stroke, opacity, box-shadow, transform, filter, -webkit-text-decoration-color, -webkit-backdrop-filter;transition-property:color, background-color, border-color, text-decoration-color, fill, stroke, opacity, box-shadow, transform, filter, backdrop-filter;transition-property:color, background-color, border-color, text-decoration-color, fill, stroke, opacity, box-shadow, transform, filter, backdrop-filter, -webkit-text-decoration-color, -webkit-backdrop-filter;transition-timing-function:cubic-bezier(0.4, 0, 0.2, 1);transition-duration:150ms}.transition-all{transition-property:all;transition-timing-function:cubic-bezier(0.4, 0, 0.2, 1);transition-duration:150ms}.duration-150{transition-duration:150ms}.duration-300{transition-duration:300ms}.hover\:bg-blue-100:hover{--tw-bg-opacity:1;background-color:rgb(219 234 254 / var(--tw-bg-opacity, 1))}.hover\:bg-emerald-100:hover{--tw-bg-opacity:1;background-color:rgb(209 250 229 / var(--tw-bg-opacity, 1))}.hover\:bg-emerald-50:hover{--tw-bg-opacity:1;background-color:rgb(236 253 245 / var(--tw-bg-opacity, 1))}.hover\:bg-emerald-800:hover{--tw-bg-opacity:1;background-color:rgb(6 95 70 / var(--tw-bg-opacity, 1))}.hover\:bg-rose-100:hover{--tw-bg-opacity:1;background-color:rgb(255 228 230 / var(--tw-bg-opacity, 1))}.hover\:bg-slate-100:hover{--tw-bg-opacity:1;background-color:rgb(241 245 249 / var(--tw-bg-opacity, 1))}.hover\:bg-slate-200:hover{--tw-bg-opacity:1;background-color:rgb(226 232 240 / var(--tw-bg-opacity, 1))}.hover\:bg-slate-200\/60:hover{background-color:rgb(226 232 240 / 0.6)}.hover\:bg-slate-50:hover{--tw-bg-opacity:1;background-color:rgb(248 250 252 / var(--tw-bg-opacity, 1))}.hover\:bg-slate-900:hover{--tw-bg-opacity:1;background-color:rgb(15 23 42 / var(--tw-bg-opacity, 1))}.hover\:bg-blue-50:hover{--tw-bg-opacity:1;background-color:rgb(239 246 255 / var(--tw-bg-opacity, 1))}.hover\:bg-rose-50:hover{--tw-bg-opacity:1;background-color:rgb(255 241 242 / var(--tw-bg-opacity, 1))}.hover\:bg-slate-50\/80:hover{background-color:rgb(248 250 252 / 0.8)}.hover\:text-slate-600:hover{--tw-text-opacity:1;color:rgb(71 85 105 / var(--tw-text-opacity, 1))}.hover\:text-slate-900:hover{--tw-text-opacity:1;color:rgb(15 23 42 / var(--tw-text-opacity, 1))}.hover\:text-blue-700:hover{--tw-text-opacity:1;color:rgb(29 78 216 / var(--tw-text-opacity, 1))}.hover\:text-emerald-700:hover{--tw-text-opacity:1;color:rgb(4 120 87 / var(--tw-text-opacity, 1))}.hover\:text-rose-700:hover{--tw-text-opacity:1;color:rgb(190 18 60 / var(--tw-text-opacity, 1))}.hover\:underline:hover{-webkit-text-decoration-line:underline;text-decoration-line:underline}.focus\:border-emerald-600:focus{--tw-border-opacity:1;border-color:rgb(5 150 105 / var(--tw-border-opacity, 1))}.focus\:bg-white:focus{--tw-bg-opacity:1;background-color:rgb(255 255 255 / var(--tw-bg-opacity, 1))}.focus\:outline-none:focus{outline:2px solid transparent;outline-offset:2px}.focus\:ring-2:focus{--tw-ring-offset-shadow:var(--tw-ring-inset) 0 0 0 var(--tw-ring-offset-width) var(--tw-ring-offset-color);--tw-ring-shadow:var(--tw-ring-inset) 0 0 0 calc(2px + var(--tw-ring-offset-width)) var(--tw-ring-color);box-shadow:var(--tw-ring-offset-shadow), var(--tw-ring-shadow), var(--tw-shadow, 0 0 #0000)}.focus\:ring-emerald-600:focus{--tw-ring-opacity:1;--tw-ring-color:rgb(5 150 105 / var(--tw-ring-opacity, 1))}.focus\:ring-emerald-600\/30:focus{--tw-ring-color:rgb(5 150 105 / 0.3)}.disabled\:opacity-40:disabled{opacity:0.4}@media (min-width: 640px){.sm\:col-span-2{grid-column:span 2 / span 2}.sm\:grid-cols-2{grid-template-columns:repeat(2, minmax(0, 1fr))}.sm\:flex-row{flex-direction:row}.sm\:p-8{padding:2rem}.sm\:px-6{padding-left:1.5rem;padding-right:1.5rem}.sm\:text-2xl{font-size:1.5rem;line-height:2rem}.sm\:text-lg{font-size:1.125rem;line-height:1.75rem}.sm\:text-sm{font-size:0.875rem;line-height:1.25rem}}@media (min-width: 768px){.md\:col-span-2{grid-column:span 2 / span 2}.md\:col-span-3{grid-column:span 3 / span 3}.md\:col-span-5{grid-column:span 5 / span 5}.md\:grid-cols-12{grid-template-columns:repeat(12, minmax(0, 1fr))}}@media (min-width: 1024px){.lg\:grid-cols-4{grid-template-columns:repeat(4, minmax(0, 1fr))}.lg\:flex-row{flex-direction:row}.lg\:items-center{align-items:center}.lg\:justify-between{justify-content:space-between}.lg\:px-8{padding-left:2rem;padding-right:2rem}}</style><script>window.__EMBEDDED_RECORDS__ = [{"id":"1","numero":"1","nomPrenom":"ABDOULAYE Moussa","code":"0001","dateNaissance":"12/04/1994","lieuNaissance":"Niamey","specialite":"Mathématiques","region":"Niamey","statut":"Validé"},{"id":"2","numero":"2","nomPrenom":"IBRAHIM Aïssatou","code":"0002","dateNaissance":"23/08/1996","lieuNaissance":"Maradi","specialite":"Français","region":"Maradi","statut":"Validé"},{"id":"3","numero":"3","nomPrenom":"MAMAN Oumarou","code":"0003","dateNaissance":"05/01/1993","lieuNaissance":"Zinder","specialite":"Sciences de la Vie et de la Terre (SVT)","region":"Zinder","statut":"En attente"},{"id":"4","numero":"4","nomPrenom":"ISSA Mariama","code":"0004","dateNaissance":"19/11/1997","lieuNaissance":"Tahoua","specialite":"Instituteur Adjoint (IA)","region":"Tahoua","statut":"Validé"},{"id":"5","numero":"5","nomPrenom":"HAROUNA Boubacar","code":"0005","dateNaissance":"30/06/1992","lieuNaissance":"Dosso","specialite":"Physique-Chimie","region":"Dosso","statut":"À compléter"},{"id":"6","numero":"6","nomPrenom":"SOULEYMANE Hadiza","code":"0006","dateNaissance":"14/09/1995","lieuNaissance":"Tillabéri","specialite":"Histoire-Géographie","region":"Tillabéri","statut":"Validé"},{"id":"7","numero":"7","nomPrenom":"MAHAMADOU Salissou","code":"0007","dateNaissance":"08/03/1991","lieuNaissance":"Agadez","specialite":"Anglais","region":"Agadez","statut":"En attente"},{"id":"8","numero":"8","nomPrenom":"GARBA Balkissa","code":"0008","dateNaissance":"27/12/1998","lieuNaissance":"Diffa","specialite":"Instituteur (IC)","region":"Diffa","statut":"Validé"}]; window.__INITIAL_SPACE__ = "candidate";</script></head>
+<body class="text-slate-800 antialiased min-h-screen flex flex-col">
 
-    <!-- Bande tricolore Niger -->
-    <div class="h-2 w-full bg-gradient-to-r from-orange-500 via-white to-emerald-600 no-print"></div>
-
-    <!-- En-tête minimaliste (strictement Espace Candidat) -->
-    <header class="bg-white border-b border-slate-200 no-print">
-        <div class="max-w-4xl mx-auto px-4 py-4 flex items-center justify-between gap-4">
-            <div>
-                <p class="text-[11px] font-extrabold uppercase tracking-wider text-emerald-700">
-                    Portail Officiel de Consultation
-                </p>
-                <h1 class="text-base sm:text-xl font-black text-slate-900 uppercase leading-tight">
-                    Recrutement Sans Concours des 11 015 Enseignants
-                </h1>
+    <!-- En-tête principal -->
+    <header class="bg-white border-b border-slate-200 sticky top-0 z-30 shadow-2xs no-print">
+        <div class="h-1.5 w-full bg-gradient-to-r from-orange-500 via-white to-emerald-600"></div>
+        <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-3.5 flex flex-col lg:flex-row lg:items-center lg:justify-between gap-3">
+            <div class="flex items-center gap-3">
+                <div class="w-11 h-11 rounded-xl bg-emerald-700 text-white flex items-center justify-center shadow-sm shrink-0">
+                    <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" data-lucide="graduation-cap" aria-hidden="true" class="lucide lucide-graduation-cap w-6 h-6"><path d="M21.42 10.922a1 1 0 0 0-.019-1.838L12.83 5.18a2 2 0 0 0-1.66 0L2.6 9.08a1 1 0 0 0 0 1.832l8.57 3.908a2 2 0 0 0 1.66 0z"></path><path d="M22 10v6"></path><path d="M6 12.5V16a6 3 0 0 0 12 0v-3.5"></path></svg>
+                </div>
+                <div>
+                    <h1 class="text-base sm:text-lg font-extrabold tracking-tight text-slate-900 uppercase leading-snug">
+                        RECRUTEMENT SANS CONCOURS DES 11015 ENSEIGNANTS
+                    </h1>
+                    <p class="text-xs text-slate-600 font-semibold">
+                        ALLIANCE INFORMATIQUE NIGER • <span class="text-emerald-700 font-bold">+227 89 89 00 01</span>
+                    </p>
+                </div>
             </div>
-            <a href="./admin.html" class="hidden sm:inline-flex items-center px-3 py-1 rounded-full text-xs font-bold bg-emerald-50 text-emerald-800 border border-emerald-200 hover:bg-emerald-100 transition">
-                Espace Administrateur
-            </a>
+
+            <!-- Onglets de navigation -->
+            <div class="flex flex-wrap items-center gap-2"><span class="inline-flex items-center gap-2 px-3.5 py-2 text-xs sm:text-sm font-bold rounded-xl bg-emerald-700 text-white shadow-xs">Portail Officiel Candidats</span></div>
         </div>
+
+        <!-- Barre de téléchargement des espaces HTML autonomes -->
+        
     </header>
 
-    <!-- Formulaire de recherche candidat -->
-    <main id="candidat" class="flex-1 max-w-4xl w-full mx-auto px-4 py-8 space-y-6">
-        <section class="bg-white rounded-3xl border border-slate-200 shadow-sm overflow-hidden">
+    <!-- ===================================================================== -->
+    <!-- ESPACE ADMINISTRATION (BASE DE DONNÉES - AFFICHÉ PAR DÉFAUT)          -->
+    <!-- ===================================================================== -->
+    
+
+    <!-- ===================================================================== -->
+    <!-- ESPACE CANDIDAT (RECHERCHE PAR CODE CHIFFRÉ OU NOM & PRÉNOM)          -->
+    <!-- ===================================================================== -->
+    <main id="candidateWorkspace" class="flex-1 max-w-4xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-8 space-y-6" style="display:block">
+        <div class="bg-white rounded-3xl border border-slate-200 shadow-sm overflow-hidden">
             <div class="bg-gradient-to-r from-emerald-800 to-emerald-700 px-6 py-6 text-white">
-                <h2 class="text-xl sm:text-2xl font-extrabold">Vérifier mon dossier de candidature</h2>
-                <p class="text-xs sm:text-sm text-emerald-100 mt-1">
-                    Recherchez par <strong>Code Candidat (chiffres uniquement)</strong> ou par <strong>Nom et Prénom</strong>.
-                </p>
+                <span class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-bold uppercase tracking-wider bg-white/15 text-emerald-100 mb-2">
+                    <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" data-lucide="user-check" aria-hidden="true" class="lucide lucide-user-check w-3.5 h-3.5"><path d="m16 11 2 2 4-4"></path><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"></path><circle cx="9" cy="7" r="4"></circle></svg>
+                    Portail de Consultation Candidat
+                </span>
+                <h2 class="text-xl sm:text-2xl font-extrabold tracking-tight">Vérification de votre dossier de candidature</h2>
+                <p class="text-xs sm:text-sm text-emerald-100 mt-1">Recherchez par votre <strong>Code Candidat (chiffres uniquement)</strong> ou par votre <strong>Nom et Prénom</strong>.</p>
             </div>
 
-            <form id="searchForm" class="p-6 sm:p-8 space-y-5">
-                <!-- Sélecteur de mode -->
-                <div class="inline-flex bg-slate-100 p-1 rounded-xl border border-slate-200">
-                    <button type="button" id="modeCodeBtn" class="px-4 py-2 text-xs sm:text-sm font-bold rounded-lg bg-white text-emerald-800 shadow-2xs cursor-pointer">
+            <form onsubmit="handleCandidateSearch(event)" class="p-6 sm:p-8 space-y-5">
+                <div class="flex flex-wrap items-center gap-2 bg-slate-100 p-1.5 rounded-xl w-fit">
+                    <button type="button" id="searchByCodeModeBtn" onclick="setCandidateSearchMode('code')" class="px-4 py-2 text-xs sm:text-sm font-bold rounded-lg bg-white text-emerald-800 shadow-2xs transition cursor-pointer">
                         Par Code (Chiffres)
                     </button>
-                    <button type="button" id="modeNameBtn" class="px-4 py-2 text-xs sm:text-sm font-semibold rounded-lg text-slate-600 hover:text-slate-900 cursor-pointer">
+                    <button type="button" id="searchByNameModeBtn" onclick="setCandidateSearchMode('name')" class="px-4 py-2 text-xs sm:text-sm font-semibold rounded-lg text-slate-600 hover:text-slate-900 transition cursor-pointer">
                         Par Nom et Prénom
                     </button>
                 </div>
 
-                <!-- Recherche par code -->
-                <div id="codeGroup" class="space-y-1.5">
-                    <label for="codeInput" class="block text-xs font-bold uppercase tracking-wider text-slate-600">
-                        Code Candidat (Chiffres uniquement)
-                    </label>
-                    <input
-                        type="text"
-                        inputmode="numeric"
-                        pattern="[0-9]*"
-                        id="codeInput"
-                        placeholder="Ex : 0001"
-                        class="w-full px-4 py-3.5 text-base font-mono font-bold bg-slate-50 border border-slate-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-emerald-600 focus:bg-white"
-                    >
+                <div id="candidateCodeInputGroup" class="space-y-1.5">
+                    <label for="candCodeInput" class="block text-xs font-bold uppercase tracking-wider text-slate-600">Code Candidat (Chiffres uniquement)</label>
+                    <input type="text" inputmode="numeric" pattern="[0-9]*" id="candCodeInput" oninput="this.value = this.value.replace(/[^0-9]/g, '')" placeholder="Ex : 0001" class="w-full px-4 py-3.5 text-base font-mono font-bold bg-slate-50 border border-slate-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-emerald-600 focus:bg-white">
                 </div>
 
-                <!-- Recherche par nom et prénom -->
-                <div id="nameGroup" class="hidden grid-cols-1 sm:grid-cols-2 gap-4">
+                <div id="candidateNameInputGroup" class="hidden grid grid-cols-1 sm:grid-cols-2 gap-4">
                     <div class="space-y-1.5">
-                        <label for="nomInput" class="block text-xs font-bold uppercase tracking-wider text-slate-600">
-                            Nom de famille *
-                        </label>
-                        <input
-                            type="text"
-                            id="nomInput"
-                            placeholder="Ex : ABDOULAYE"
-                            class="w-full px-4 py-3 text-sm font-semibold uppercase bg-slate-50 border border-slate-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-emerald-600 focus:bg-white"
-                        >
+                        <label for="candNomInput" class="block text-xs font-bold uppercase tracking-wider text-slate-600">Nom de famille *</label>
+                        <input type="text" id="candNomInput" placeholder="Ex : ABDOULAYE" class="w-full px-4 py-3 text-sm font-semibold uppercase bg-slate-50 border border-slate-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-emerald-600 focus:bg-white">
                     </div>
                     <div class="space-y-1.5">
-                        <label for="prenomInput" class="block text-xs font-bold uppercase tracking-wider text-slate-600">
-                            Prénom(s)
-                        </label>
-                        <input
-                            type="text"
-                            id="prenomInput"
-                            placeholder="Ex : Moussa"
-                            class="w-full px-4 py-3 text-sm font-semibold bg-slate-50 border border-slate-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-emerald-600 focus:bg-white"
-                        >
+                        <label for="candPrenomInput" class="block text-xs font-bold uppercase tracking-wider text-slate-600">Prénom(s)</label>
+                        <input type="text" id="candPrenomInput" placeholder="Ex : Moussa" class="w-full px-4 py-3 text-sm font-semibold bg-slate-50 border border-slate-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-emerald-600 focus:bg-white">
                     </div>
                 </div>
 
-                <!-- Boutons -->
                 <div class="flex flex-wrap items-center gap-3 pt-1">
-                    <button type="submit" class="px-6 py-3 text-sm font-bold text-white bg-emerald-700 hover:bg-emerald-800 rounded-xl shadow-sm transition cursor-pointer">
-                        Rechercher mon dossier
+                    <button type="submit" class="inline-flex items-center justify-center gap-2 px-6 py-3 text-sm font-bold text-white bg-emerald-700 hover:bg-emerald-800 rounded-xl shadow-sm transition cursor-pointer">
+                        <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" data-lucide="search" aria-hidden="true" class="lucide lucide-search w-4 h-4"><path d="m21 21-4.34-4.34"></path><circle cx="11" cy="11" r="8"></circle></svg>
+                        <span>Rechercher mon dossier</span>
                     </button>
-                    <button type="button" id="resetBtn" class="px-4 py-3 text-sm font-semibold text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-xl transition cursor-pointer">
+                    <button type="button" onclick="clearCandidateSearch()" class="inline-flex items-center justify-center gap-2 px-4 py-3 text-sm font-semibold text-slate-600 bg-slate-100 hover:bg-slate-200 rounded-xl transition cursor-pointer">
                         Effacer
                     </button>
                 </div>
 
-                <!-- Note officielle -->
-                <div class="pt-4 border-t border-slate-100 text-xs text-slate-600 bg-slate-50 p-4 rounded-xl leading-relaxed">
-                    <strong>Note aux candidats :</strong> les informations affichées sont tirées directement du site officiel du
-                    <strong>Ministère de la Fonction Publique, du Travail et de l'Emploi du Niger</strong>.
-                    Plateforme de consultation développée par <strong>ALLIANCE INFORMATIQUE NIGER</strong> (Contact : <strong>+227 89 89 00 01</strong>).
+                <div class="pt-4 border-t border-slate-100 flex items-start gap-2.5 text-xs text-slate-600 bg-slate-50/80 p-3.5 rounded-xl">
+                    <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" data-lucide="info" aria-hidden="true" class="lucide lucide-info w-4 h-4 text-emerald-700 shrink-0 mt-0.5"><circle cx="12" cy="12" r="10"></circle><path d="M12 16v-4"></path><path d="M12 8h.01"></path></svg>
+                    <p class="leading-relaxed">
+                        Note aux candidats : les informations affichées sont tirées directement du site officiel du <strong>Ministère de la Fonction Publique, du Travail et de l'Emploi du Niger</strong>. Plateforme développée uniquement dans le but de faciliter la recherche aux candidats par <strong class="text-slate-900">ALLIANCE INFORMATIQUE NIGER</strong> (<strong class="text-emerald-700">+227 89 89 00 01</strong>).
+                    </p>
                 </div>
             </form>
-        </section>
+        </div>
 
-        <!-- Résultats -->
-        <section id="resultsSection" class="hidden space-y-4"></section>
+        <div id="candidateResultContainer" class="hidden space-y-4"></div>
     </main>
 
     <!-- Pied de page -->
-    <footer class="bg-white border-t border-slate-200 py-4 text-xs text-slate-500 no-print">
-        <div class="max-w-4xl mx-auto px-4 flex flex-col sm:flex-row items-center justify-between gap-2">
-            <span>Source : Ministère de la Fonction Publique, du Travail et de l'Emploi du Niger</span>
-            <span>ALLIANCE INFORMATIQUE NIGER &bull; +227 89 89 00 01</span>
+    <footer class="bg-white border-t border-slate-200 py-4 mt-auto no-print">
+        <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 flex flex-col sm:flex-row items-center justify-between gap-2 text-xs text-slate-500">
+            <p class="font-semibold text-slate-700">RECRUTEMENT SANS CONCOURS DES 11015 ENSEIGNANTS • Source : Ministère de la Fonction Publique, du Travail et de l'Emploi du Niger</p>
+            <p>Développé par <strong class="text-slate-800">ALLIANCE INFORMATIQUE NIGER</strong> • Contact : <strong class="text-emerald-700">+227 89 89 00 01</strong></p>
         </div>
     </footer>
 
+    <!-- Modal Ajout / Édition Candidat -->
+    
+
+    <!-- Modal Fiche Candidat -->
+    <div id="detailModal" class="fixed inset-0 z-50 hidden items-center justify-center bg-slate-900/50 backdrop-blur-2xs p-4">
+        <div class="bg-white rounded-2xl shadow-xl border border-slate-200 w-full max-w-lg overflow-hidden">
+            <div class="px-6 py-4 border-b border-slate-200 flex items-center justify-between bg-slate-50">
+                <span class="text-xs font-bold uppercase tracking-wider text-emerald-700">Fiche Candidat</span>
+                <button type="button" onclick="closeDetailModal()" class="p-1.5 text-slate-400 hover:text-slate-600 rounded-lg cursor-pointer">
+                    <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" data-lucide="x" aria-hidden="true" class="lucide lucide-x w-5 h-5"><path d="M18 6 6 18"></path><path d="m6 6 12 12"></path></svg>
+                </button>
+            </div>
+            <div id="detailContent" class="p-6 space-y-4"></div>
+            <div class="px-6 py-3.5 bg-slate-50 border-t border-slate-200 flex items-center justify-end gap-2">
+                <button type="button" onclick="window.print()" class="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-slate-700 bg-white border border-slate-300 rounded-xl hover:bg-slate-50 cursor-pointer">
+                    <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" data-lucide="printer" aria-hidden="true" class="lucide lucide-printer w-4 h-4"><path d="M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2"></path><path d="M6 9V3a1 1 0 0 1 1-1h10a1 1 0 0 1 1 1v6"></path><rect x="6" y="14" width="12" height="8" rx="1"></rect></svg> Imprimer
+                </button>
+                <button type="button" onclick="closeDetailModal()" class="px-4 py-2 text-xs font-semibold text-white bg-slate-800 hover:bg-slate-900 rounded-xl cursor-pointer">Fermer</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- Modal Progression Importation Lourde -->
+    
+
+    <!-- Toast Notification -->
+    <div id="toast" class="fixed bottom-4 right-4 z-50 transform transition-all duration-300 pointer-events-none no-print">
+        <div class="bg-slate-900 text-white px-4 py-3 rounded-xl shadow-lg flex items-center gap-2.5 text-xs font-medium">
+            <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" data-lucide="check-circle" aria-hidden="true" class="lucide lucide-check-circle w-4 h-4 text-emerald-400"><path d="M21.801 10A10 10 0 1 1 17 3.335"></path><path d="m9 11 3 3L22 4"></path></svg>
+            <span id="toastMessage">Fichier espace_administrateur_11015.html téléchargé !</span>
+        </div>
+    </div>
+
     <script>
-        /**
-         * Base embarquée (optionnelle) : si un fichier candidates.json est présent
-         * à côté de index.html sur le serveur, il sera chargé automatiquement.
-         */
-        const DEFAULT_CANDIDATES = [
-            { numero: '1', nomPrenom: 'ABDOULAYE Moussa', code: '0001', dateNaissance: '12/04/1994', lieuNaissance: 'Niamey', specialite: 'Mathématiques', region: 'Niamey', statut: 'Validé' },
-            { numero: '2', nomPrenom: 'IBRAHIM Aïssatou', code: '0002', dateNaissance: '23/08/1996', lieuNaissance: 'Maradi', specialite: 'Français', region: 'Maradi', statut: 'Validé' }
+        if (typeof pdfjsLib !== 'undefined') {
+            pdfjsLib.GlobalWorkerOptions.workerSrc = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
+        }
+
+        const STORAGE_KEY = 'recrutement_11015_enseignants_db_v3';
+        const BACKUP_KEY = 'recrutement_11015_enseignants_backup_latest';
+        const LEGACY_KEYS = [
+            'recrutement_11015_enseignants_db_v3',
+            'recrutement_11015_enseignants_db_v2',
+            'recrutement_11015_enseignants_db_v1',
+            'recrutement_11015_enseignants_backup_latest'
         ];
 
-        let CANDIDATES = Array.isArray(window.__EMBEDDED_RECORDS__) ? window.__EMBEDDED_RECORDS__ : DEFAULT_CANDIDATES;
+        const defaultRecords = [
+            { id: '1', numero: '1', nomPrenom: 'ABDOULAYE Moussa', code: '0001', dateNaissance: '12/04/1994', lieuNaissance: 'Niamey', specialite: 'Mathématiques', region: 'Niamey', statut: 'Validé' },
+            { id: '2', numero: '2', nomPrenom: 'IBRAHIM Aïssatou', code: '0002', dateNaissance: '23/08/1996', lieuNaissance: 'Maradi', specialite: 'Français', region: 'Maradi', statut: 'Validé' },
+            { id: '3', numero: '3', nomPrenom: 'MAMAN Oumarou', code: '0003', dateNaissance: '05/01/1993', lieuNaissance: 'Zinder', specialite: 'Sciences de la Vie et de la Terre (SVT)', region: 'Zinder', statut: 'En attente' },
+            { id: '4', numero: '4', nomPrenom: 'ISSA Mariama', code: '0004', dateNaissance: '19/11/1997', lieuNaissance: 'Tahoua', specialite: 'Instituteur Adjoint (IA)', region: 'Tahoua', statut: 'Validé' },
+            { id: '5', numero: '5', nomPrenom: 'HAROUNA Boubacar', code: '0005', dateNaissance: '30/06/1992', lieuNaissance: 'Dosso', specialite: 'Physique-Chimie', region: 'Dosso', statut: 'À compléter' },
+            { id: '6', numero: '6', nomPrenom: 'SOULEYMANE Hadiza', code: '0006', dateNaissance: '14/09/1995', lieuNaissance: 'Tillabéri', specialite: 'Histoire-Géographie', region: 'Tillabéri', statut: 'Validé' },
+            { id: '7', numero: '7', nomPrenom: 'MAHAMADOU Salissou', code: '0007', dateNaissance: '08/03/1991', lieuNaissance: 'Agadez', specialite: 'Anglais', region: 'Agadez', statut: 'En attente' },
+            { id: '8', numero: '8', nomPrenom: 'GARBA Balkissa', code: '0008', dateNaissance: '27/12/1998', lieuNaissance: 'Diffa', specialite: 'Instituteur (IC)', region: 'Diffa', statut: 'Validé' }
+        ];
 
-        try {
-            const localRecords = JSON.parse(localStorage.getItem('recrutement_11015_enseignants_db_v3') || 'null');
-            if (Array.isArray(localRecords) && localRecords.length > 0) {
-                CANDIDATES = localRecords;
-            }
-        } catch (e) {}
+        let records = [];
+        let filteredRecords = [];
+        let currentPage = 1;
+        let pageSize = 15;
+        let candidateSearchMode = 'code';
+        let importCancelled = false;
 
-        function applySyncedCandidates(records) {
-            if (!Array.isArray(records) || records.length === 0) return;
-            CANDIDATES = records;
-            const form = document.getElementById('searchForm');
-            const code = document.getElementById('codeInput');
-            const nom = document.getElementById('nomInput');
-            if (form && (code.value || nom.value)) {
-                form.dispatchEvent(new Event('submit'));
-            }
+        function cleanNumericCode(val) {
+            return String(val || '').replace(/[^0-9]/g, '');
         }
 
-        window.addEventListener('storage', (event) => {
-            if (event.key !== 'recrutement_11015_enseignants_db_v3') return;
-            try {
-                applySyncedCandidates(JSON.parse(event.newValue || '[]'));
-            } catch (e) {}
-        });
+        function normalizeRecord(item, fallbackIdx = 1) {
+            const code = cleanNumericCode(item.code || item.codeCandidat) || String(fallbackIdx).padStart(4, '0');
+            const nomPrenom = (item.nomPrenom || [item.nom, item.prenom].filter(Boolean).join(' ') || 'CANDIDAT INCONNU').trim();
+            return {
+                id: String(item.id || Date.now() + '-' + fallbackIdx + '-' + Math.random().toString(36).slice(2, 6)),
+                numero: String(item.numero || fallbackIdx).trim(),
+                nomPrenom: nomPrenom,
+                code: code,
+                dateNaissance: String(item.dateNaissance || item.ddn || '').trim(),
+                lieuNaissance: String(item.lieuNaissance || item.ldn || '').trim(),
+                specialite: String(item.specialite || 'Instituteur Adjoint (IA)').trim(),
+                region: String(item.region || 'Niamey').trim(),
+                statut: String(item.statut || 'Validé').trim()
+            };
+        }
 
-        if ('BroadcastChannel' in window) {
-            const candidateSyncChannel = new BroadcastChannel('recrutement_11015_enseignants_sync');
-            candidateSyncChannel.addEventListener('message', (event) => {
-                if (event.data && event.data.type === 'records-updated') {
-                    applySyncedCandidates(event.data.records);
-                }
+        function mergeUniqueRecords(baseList, incomingList) {
+            const map = new Map();
+            baseList.forEach((r, i) => {
+                const norm = normalizeRecord(r, i + 1);
+                map.set(norm.code + '|' + norm.nomPrenom.toLowerCase(), norm);
             });
+            incomingList.forEach((r, i) => {
+                const norm = normalizeRecord(r, map.size + i + 1);
+                const key = norm.code + '|' + norm.nomPrenom.toLowerCase();
+                if (!map.has(key)) map.set(key, norm);
+            });
+            return Array.from(map.values());
         }
 
-        // Tente de charger candidates.json si hébergé sur le même dossier HTTP(S)
-        (async function loadExternalJson() {
-            if (!/^https?:$/i.test(window.location.protocol)) return;
-            try {
-                const res = await fetch('./candidates.json', { cache: 'no-store' });
-                if (!res.ok) return;
-                const data = await res.json();
-                const list = Array.isArray(data) ? data : (Array.isArray(data.records) ? data.records : null);
-                if (list && list.length > 0) {
-                    CANDIDATES = list;
-                }
-            } catch (e) {
-                // Pas de fichier candidates.json : on garde CANDIDATES
+        function loadRecords() {
+            const recovered = [];
+            for (const key of LEGACY_KEYS) {
+                try {
+                    const raw = localStorage.getItem(key);
+                    if (!raw) continue;
+                    const parsed = JSON.parse(raw);
+                    const arr = Array.isArray(parsed) ? parsed : (parsed && Array.isArray(parsed.records) ? parsed.records : []);
+                    if (arr.length > 0) {
+                        recovered.push(...arr);
+                    }
+                } catch (e) {}
             }
-        })();
 
-        let searchMode = 'code';
-        const modeCodeBtn = document.getElementById('modeCodeBtn');
-        const modeNameBtn = document.getElementById('modeNameBtn');
-        const codeGroup = document.getElementById('codeGroup');
-        const nameGroup = document.getElementById('nameGroup');
-        const codeInput = document.getElementById('codeInput');
-        const nomInput = document.getElementById('nomInput');
-        const prenomInput = document.getElementById('prenomInput');
-        const resultsSection = document.getElementById('resultsSection');
+            if (Array.isArray(window.__EMBEDDED_RECORDS__) && window.__EMBEDDED_RECORDS__.length > 0) {
+                records = mergeUniqueRecords(recovered, window.__EMBEDDED_RECORDS__);
+                saveToStorage();
+                updateBackupStatus("Données fusionnées sans perte (base embarquée + mémoire locale).");
+                return;
+            }
 
-        function setMode(mode) {
-            searchMode = mode;
+            if (recovered.length > 0) {
+                records = mergeUniqueRecords([], recovered);
+                saveToStorage();
+                updateBackupStatus(`${records.length.toLocaleString('fr-FR')} dossier(s) restauré(s) depuis la mémoire locale.`);
+                return;
+            }
+
+            records = defaultRecords.map((r, i) => normalizeRecord(r, i + 1));
+            saveToStorage();
+            updateBackupStatus("Base initialisée avec les dossiers par défaut.");
+        }
+
+        function saveToStorage() {
+            try {
+                const payload = JSON.stringify(records);
+                localStorage.setItem(STORAGE_KEY, payload);
+                localStorage.setItem(BACKUP_KEY, JSON.stringify({
+                    updatedAt: new Date().toISOString(),
+                    count: records.length,
+                    records: records
+                }));
+            } catch (e) {
+                showToast("Base volumineuse en mémoire. Pensez à exporter une Sauvegarde JSON.", "warning");
+            }
+        }
+
+        function updateBackupStatus(msg) {
+            const el = document.getElementById('backupStatusText');
+            if (el) el.textContent = msg;
+        }
+
+        function refreshAndSyncDatabase() {
+            loadRecords();
+            saveToStorage();
+            populateFilters();
+            filterRecords(false);
+            if (typeof lucide !== 'undefined') lucide.createIcons();
+            showToast(`Base synchronisée : ${records.length.toLocaleString('fr-FR')} dossier(s) conservé(s).`);
+        }
+
+        function exportBackupJSON() {
+            const data = {
+                app: 'RECRUTEMENT SANS CONCOURS DES 11015 ENSEIGNANTS',
+                exportedAt: new Date().toISOString(),
+                count: records.length,
+                records: records
+            };
+            triggerDownload(JSON.stringify(data, null, 2), 'sauvegarde_base_11015_enseignants.json', 'application/json;charset=utf-8;');
+            showToast("Sauvegarde JSON complète téléchargée !");
+        }
+
+        function switchMode(mode) {
+            const adminEl = document.getElementById('adminWorkspace');
+            const candEl = document.getElementById('candidateWorkspace');
+            const tabAdmin = document.getElementById('tabAdminBtn');
+            const tabCand = document.getElementById('tabCandidateBtn');
+
+            if (mode === 'candidate') {
+                if (adminEl) { adminEl.classList.add('hidden'); adminEl.style.display = 'none'; }
+                if (candEl) { candEl.classList.remove('hidden'); candEl.style.display = 'block'; }
+                if (tabCand) tabCand.className = "inline-flex items-center gap-2 px-3.5 py-2 text-xs sm:text-sm font-bold rounded-lg transition bg-emerald-700 text-white shadow-sm cursor-pointer";
+                if (tabAdmin) tabAdmin.className = "inline-flex items-center gap-2 px-3.5 py-2 text-xs sm:text-sm font-semibold rounded-lg transition text-slate-600 hover:text-slate-900 cursor-pointer";
+            } else {
+                if (candEl) { candEl.classList.add('hidden'); candEl.style.display = 'none'; }
+                if (adminEl) { adminEl.classList.remove('hidden'); adminEl.style.display = 'block'; }
+                if (tabAdmin) tabAdmin.className = "inline-flex items-center gap-2 px-3.5 py-2 text-xs sm:text-sm font-bold rounded-lg transition bg-slate-900 text-white shadow-sm cursor-pointer";
+                if (tabCand) tabCand.className = "inline-flex items-center gap-2 px-3.5 py-2 text-xs sm:text-sm font-semibold rounded-lg transition text-slate-600 hover:text-slate-900 cursor-pointer";
+                populateFilters();
+                filterRecords(false);
+            }
+            if (typeof lucide !== 'undefined') lucide.createIcons();
+        }
+
+        function updateStats() {
+            const total = records.length;
+            const valides = records.filter(r => r.statut === 'Validé').length;
+            const attente = records.filter(r => r.statut === 'En attente').length;
+            const incomplet = records.filter(r => r.statut === 'À compléter').length;
+            const pct = total > 0 ? Math.round((valides / total) * 100) : 0;
+
+            document.getElementById('statTotal').textContent = total.toLocaleString('fr-FR');
+            document.getElementById('statValide').textContent = valides.toLocaleString('fr-FR');
+            document.getElementById('statValidePct').textContent = pct + ' % du total';
+            document.getElementById('statAttente').textContent = attente.toLocaleString('fr-FR');
+            document.getElementById('statIncomplet').textContent = incomplet.toLocaleString('fr-FR');
+        }
+
+        function populateFilters() {
+            const regSelect = document.getElementById('filterRegion');
+            const specSelect = document.getElementById('filterSpecialite');
+            if (!regSelect || !specSelect) return;
+            const curReg = regSelect.value;
+            const curSpec = specSelect.value;
+
+            const regions = [...new Set(records.map(r => r.region).filter(Boolean))].sort();
+            const specs = [...new Set(records.map(r => r.specialite).filter(Boolean))].sort();
+
+            regSelect.innerHTML = '<option value="">Toutes les régions</option>' + regions.map(r => `<option value="${escapeHtml(r)}">${escapeHtml(r)}</option>`).join('');
+            specSelect.innerHTML = '<option value="">Toutes les spécialités</option>' + specs.map(s => `<option value="${escapeHtml(s)}">${escapeHtml(s)}</option>`).join('');
+
+            regSelect.value = curReg;
+            specSelect.value = curSpec;
+        }
+
+        function filterRecords(resetPage = true) {
+            const searchEl = document.getElementById('searchInput');
+            if (!searchEl) {
+                updateStats();
+                return;
+            }
+            if (resetPage) currentPage = 1;
+            const q = (searchEl.value || '').trim().toLowerCase();
+            const reg = document.getElementById('filterRegion').value;
+            const spec = document.getElementById('filterSpecialite').value;
+            const stat = document.getElementById('filterStatut').value;
+
+            filteredRecords = records.filter(r => {
+                const matchQ = !q ||
+                    r.numero.toLowerCase().includes(q) ||
+                    r.nomPrenom.toLowerCase().includes(q) ||
+                    r.code.toLowerCase().includes(q) ||
+                    r.dateNaissance.toLowerCase().includes(q) ||
+                    r.lieuNaissance.toLowerCase().includes(q) ||
+                    r.specialite.toLowerCase().includes(q) ||
+                    r.region.toLowerCase().includes(q);
+                const matchReg = !reg || r.region === reg;
+                const matchSpec = !spec || r.specialite === spec;
+                const matchStat = !stat || r.statut === stat;
+                return matchQ && matchReg && matchSpec && matchStat;
+            });
+
+            updateStats();
+            renderTable();
+        }
+
+        function renderTable() {
+            const tbody = document.getElementById('recordsTableBody');
+            const emptyState = document.getElementById('emptyState');
+            if (!tbody || !emptyState) return;
+            const totalItems = filteredRecords.length;
+            const totalPages = Math.max(1, Math.ceil(totalItems / pageSize));
+            if (currentPage > totalPages) currentPage = totalPages;
+
+            const startIdx = (currentPage - 1) * pageSize;
+            const pageItems = filteredRecords.slice(startIdx, startIdx + pageSize);
+
+            document.getElementById('resultsCount').textContent = `Affichage de ${totalItems.toLocaleString('fr-FR')} résultat(s)`;
+            document.getElementById('pageInfo').textContent = `Page ${currentPage} sur ${totalPages}`;
+            document.getElementById('prevPageBtn').disabled = currentPage <= 1;
+            document.getElementById('nextPageBtn').disabled = currentPage >= totalPages;
+
+            if (pageItems.length === 0) {
+                tbody.innerHTML = '';
+                emptyState.classList.remove('hidden');
+                return;
+            }
+            emptyState.classList.add('hidden');
+
+            tbody.innerHTML = pageItems.map(r => {
+                const badgeClass = r.statut === 'Validé'
+                    ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                    : r.statut === 'En attente'
+                        ? 'bg-amber-50 text-amber-700 border-amber-200'
+                        : 'bg-rose-50 text-rose-700 border-rose-200';
+
+                return `
+                    <tr class="hover:bg-slate-50/80 transition">
+                        <td class="py-3 px-4 font-bold text-slate-700">${escapeHtml(r.numero)}</td>
+                        <td class="py-3 px-4 font-bold text-slate-900">${escapeHtml(r.nomPrenom)}</td>
+                        <td class="py-3 px-4 font-mono font-bold text-emerald-700">${escapeHtml(r.code)}</td>
+                        <td class="py-3 px-4 text-slate-600">${escapeHtml(r.dateNaissance || '-')}</td>
+                        <td class="py-3 px-4 text-slate-600">${escapeHtml(r.lieuNaissance || '-')}</td>
+                        <td class="py-3 px-4">
+                            <div class="text-xs font-semibold text-slate-800">${escapeHtml(r.specialite)}</div>
+                            <div class="text-[11px] text-slate-500">${escapeHtml(r.region)}</div>
+                        </td>
+                        <td class="py-3 px-4">
+                            <span class="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-bold border ${badgeClass}">
+                                ${escapeHtml(r.statut)}
+                            </span>
+                        </td>
+                        <td class="py-3 px-4 text-right whitespace-nowrap">
+                            <div class="inline-flex items-center gap-1">
+                                <button type="button" onclick="openDetailModal('${r.id}')" class="p-1.5 text-slate-500 hover:text-emerald-700 hover:bg-emerald-50 rounded-lg cursor-pointer" title="Voir la fiche">
+                                    <i data-lucide="eye" class="w-4 h-4 pointer-events-none"></i>
+                                </button>
+                                <button type="button" onclick="openFormModal('${r.id}')" class="p-1.5 text-slate-500 hover:text-blue-700 hover:bg-blue-50 rounded-lg cursor-pointer" title="Modifier">
+                                    <i data-lucide="pencil" class="w-4 h-4 pointer-events-none"></i>
+                                </button>
+                                <button type="button" onclick="deleteRecord('${r.id}')" class="p-1.5 text-slate-500 hover:text-rose-700 hover:bg-rose-50 rounded-lg cursor-pointer" title="Supprimer">
+                                    <i data-lucide="trash-2" class="w-4 h-4 pointer-events-none"></i>
+                                </button>
+                            </div>
+                        </td>
+                    </tr>
+                `;
+            }).join('');
+
+            if (typeof lucide !== 'undefined') lucide.createIcons();
+        }
+
+        function resetFilters() {
+            document.getElementById('searchInput').value = '';
+            document.getElementById('filterRegion').value = '';
+            document.getElementById('filterSpecialite').value = '';
+            document.getElementById('filterStatut').value = '';
+            filterRecords(true);
+        }
+
+        function changePageSize() {
+            pageSize = parseInt(document.getElementById('pageSizeSelect').value, 10) || 15;
+            currentPage = 1;
+            renderTable();
+        }
+
+        function prevPage() {
+            if (currentPage > 1) {
+                currentPage--;
+                renderTable();
+            }
+        }
+
+        function nextPage() {
+            const totalPages = Math.max(1, Math.ceil(filteredRecords.length / pageSize));
+            if (currentPage < totalPages) {
+                currentPage++;
+                renderTable();
+            }
+        }
+
+        function generateNextCode() {
+            let maxNum = 0;
+            records.forEach(r => {
+                const n = parseInt(cleanNumericCode(r.code), 10);
+                if (!isNaN(n) && n > maxNum) maxNum = n;
+            });
+            document.getElementById('fieldCode').value = String(maxNum + 1).padStart(4, '0');
+        }
+
+        function openFormModal(id = null) {
+            const modal = document.getElementById('formModal');
+            document.getElementById('candidateForm').reset();
+            document.getElementById('editId').value = id || '';
+
+            if (id) {
+                const rec = records.find(r => r.id === id);
+                if (rec) {
+                    document.getElementById('modalTitle').textContent = 'Modifier le dossier #' + rec.numero;
+                    document.getElementById('fieldNumero').value = rec.numero;
+                    document.getElementById('fieldNomPrenom').value = rec.nomPrenom;
+                    document.getElementById('fieldCode').value = rec.code;
+                    document.getElementById('fieldDateNaissance').value = rec.dateNaissance;
+                    document.getElementById('fieldLieuNaissance').value = rec.lieuNaissance;
+                    document.getElementById('fieldSpecialite').value = rec.specialite;
+                    document.getElementById('fieldRegion').value = rec.region;
+                    document.getElementById('fieldStatut').value = rec.statut;
+                }
+            } else {
+                document.getElementById('modalTitle').textContent = 'Ajouter un nouveau candidat';
+                document.getElementById('fieldNumero').value = String(records.length + 1);
+                generateNextCode();
+            }
+            modal.classList.remove('hidden');
+            modal.classList.add('flex');
+        }
+
+        function closeFormModal() {
+            const modal = document.getElementById('formModal');
+            modal.classList.add('hidden');
+            modal.classList.remove('flex');
+        }
+
+        function saveRecord(e) {
+            e.preventDefault();
+            const editId = document.getElementById('editId').value;
+            const codeClean = cleanNumericCode(document.getElementById('fieldCode').value);
+            if (!codeClean) {
+                showToast("Le code doit contenir uniquement des chiffres.", "error");
+                return;
+            }
+
+            const payload = {
+                id: editId || String(Date.now()),
+                numero: document.getElementById('fieldNumero').value.trim(),
+                nomPrenom: document.getElementById('fieldNomPrenom').value.trim(),
+                code: codeClean,
+                dateNaissance: document.getElementById('fieldDateNaissance').value.trim(),
+                lieuNaissance: document.getElementById('fieldLieuNaissance').value.trim(),
+                specialite: document.getElementById('fieldSpecialite').value.trim() || 'Instituteur Adjoint (IA)',
+                region: document.getElementById('fieldRegion').value,
+                statut: document.getElementById('fieldStatut').value
+            };
+
+            if (editId) {
+                const idx = records.findIndex(r => r.id === editId);
+                if (idx !== -1) records[idx] = payload;
+                showToast("Dossier mis à jour avec succès !");
+            } else {
+                records.unshift(payload);
+                showToast("Nouveau candidat ajouté à la base !");
+            }
+
+            saveToStorage();
+            populateFilters();
+            filterRecords(false);
+            closeFormModal();
+        }
+
+        function deleteRecord(id) {
+            records = records.filter(r => r.id !== id);
+            saveToStorage();
+            populateFilters();
+            filterRecords(false);
+            showToast("Dossier supprimé.");
+        }
+
+        function clearAllRecords() {
+            exportBackupJSON();
+            records = [];
+            saveToStorage();
+            populateFilters();
+            filterRecords(true);
+            showToast("Sauvegarde téléchargée puis base vidée.");
+        }
+
+        function openDetailModal(id) {
+            const rec = records.find(r => r.id === id);
+            if (!rec) return;
+            document.getElementById('detailContent').innerHTML = `
+                <div class="bg-emerald-50 border border-emerald-200 rounded-xl p-4 flex items-center justify-between">
+                    <div>
+                        <span class="text-[11px] font-bold uppercase text-emerald-700">Code Candidat</span>
+                        <div class="text-2xl font-mono font-extrabold text-slate-900">${escapeHtml(rec.code)}</div>
+                    </div>
+                    <span class="px-3 py-1 rounded-full text-xs font-bold bg-white border border-emerald-300 text-emerald-800">${escapeHtml(rec.statut)}</span>
+                </div>
+                <div class="grid grid-cols-2 gap-3 text-sm">
+                    <div class="p-3 bg-slate-50 rounded-xl">
+                        <span class="text-[11px] text-slate-500 block">NUMERO</span>
+                        <strong class="text-slate-900">${escapeHtml(rec.numero)}</strong>
+                    </div>
+                    <div class="p-3 bg-slate-50 rounded-xl">
+                        <span class="text-[11px] text-slate-500 block">Région</span>
+                        <strong class="text-slate-900">${escapeHtml(rec.region)}</strong>
+                    </div>
+                    <div class="col-span-2 p-3 bg-slate-50 rounded-xl">
+                        <span class="text-[11px] text-slate-500 block">Nom et prénom</span>
+                        <strong class="text-slate-900 text-base">${escapeHtml(rec.nomPrenom)}</strong>
+                    </div>
+                    <div class="p-3 bg-slate-50 rounded-xl">
+                        <span class="text-[11px] text-slate-500 block">Date de naissance</span>
+                        <strong class="text-slate-900">${escapeHtml(rec.dateNaissance || '-')}</strong>
+                    </div>
+                    <div class="p-3 bg-slate-50 rounded-xl">
+                        <span class="text-[11px] text-slate-500 block">Lieu de naissance</span>
+                        <strong class="text-slate-900">${escapeHtml(rec.lieuNaissance || '-')}</strong>
+                    </div>
+                    <div class="col-span-2 p-3 bg-slate-50 rounded-xl">
+                        <span class="text-[11px] text-slate-500 block">Spécialité</span>
+                        <strong class="text-slate-900">${escapeHtml(rec.specialite)}</strong>
+                    </div>
+                </div>
+                <p class="text-[11px] text-slate-500 bg-slate-50 border border-slate-200 rounded-xl p-3 leading-relaxed">
+                    Note : informations tirées directement du site officiel du <strong>Ministère de la Fonction Publique, du Travail et de l'Emploi du Niger</strong>.
+                </p>
+            `;
+            const modal = document.getElementById('detailModal');
+            modal.classList.remove('hidden');
+            modal.classList.add('flex');
+        }
+
+        function closeDetailModal() {
+            const modal = document.getElementById('detailModal');
+            modal.classList.add('hidden');
+            modal.classList.remove('flex');
+        }
+
+        function setCandidateSearchMode(mode) {
+            candidateSearchMode = mode;
+            const codeGroup = document.getElementById('candidateCodeInputGroup');
+            const nameGroup = document.getElementById('candidateNameInputGroup');
+            const codeBtn = document.getElementById('searchByCodeModeBtn');
+            const nameBtn = document.getElementById('searchByNameModeBtn');
+
             if (mode === 'code') {
                 codeGroup.classList.remove('hidden');
                 nameGroup.classList.add('hidden');
-                nameGroup.classList.remove('grid');
-                modeCodeBtn.className = 'px-4 py-2 text-xs sm:text-sm font-bold rounded-lg bg-white text-emerald-800 shadow-2xs cursor-pointer';
-                modeNameBtn.className = 'px-4 py-2 text-xs sm:text-sm font-semibold rounded-lg text-slate-600 hover:text-slate-900 cursor-pointer';
+                codeBtn.className = "px-4 py-2 text-xs sm:text-sm font-bold rounded-lg bg-white text-emerald-800 shadow-2xs transition cursor-pointer";
+                nameBtn.className = "px-4 py-2 text-xs sm:text-sm font-semibold rounded-lg text-slate-600 hover:text-slate-900 transition cursor-pointer";
             } else {
                 codeGroup.classList.add('hidden');
                 nameGroup.classList.remove('hidden');
-                nameGroup.classList.add('grid');
-                modeNameBtn.className = 'px-4 py-2 text-xs sm:text-sm font-bold rounded-lg bg-white text-emerald-800 shadow-2xs cursor-pointer';
-                modeCodeBtn.className = 'px-4 py-2 text-xs sm:text-sm font-semibold rounded-lg text-slate-600 hover:text-slate-900 cursor-pointer';
+                nameBtn.className = "px-4 py-2 text-xs sm:text-sm font-bold rounded-lg bg-white text-emerald-800 shadow-2xs transition cursor-pointer";
+                codeBtn.className = "px-4 py-2 text-xs sm:text-sm font-semibold rounded-lg text-slate-600 hover:text-slate-900 transition cursor-pointer";
             }
         }
 
-        modeCodeBtn.addEventListener('click', () => setMode('code'));
-        modeNameBtn.addEventListener('click', () => setMode('name'));
+        function clearCandidateSearch() {
+            document.getElementById('candCodeInput').value = '';
+            document.getElementById('candNomInput').value = '';
+            document.getElementById('candPrenomInput').value = '';
+            document.getElementById('candidateResultContainer').classList.add('hidden');
+        }
 
-        codeInput.addEventListener('input', () => {
-            codeInput.value = codeInput.value.replace(/[^0-9]/g, '');
-        });
+        function handleCandidateSearch(e) {
+            e.preventDefault();
+            const container = document.getElementById('candidateResultContainer');
+            let matches = [];
+
+            if (candidateSearchMode === 'code') {
+                const rawCode = cleanNumericCode(document.getElementById('candCodeInput').value);
+                if (!rawCode) {
+                    showToast("Veuillez saisir votre code en chiffres.", "error");
+                    return;
+                }
+                const numTarget = parseInt(rawCode, 10);
+                matches = records.filter(r => {
+                    const rClean = cleanNumericCode(r.code);
+                    return rClean === rawCode || (!isNaN(numTarget) && parseInt(rClean, 10) === numTarget);
+                });
+            } else {
+                const nom = (document.getElementById('candNomInput').value || '').trim().toLowerCase();
+                const prenom = (document.getElementById('candPrenomInput').value || '').trim().toLowerCase();
+                if (!nom) {
+                    showToast("Veuillez saisir au moins votre nom de famille.", "error");
+                    return;
+                }
+                matches = records.filter(r => {
+                    const full = r.nomPrenom.toLowerCase();
+                    return full.includes(nom) && (!prenom || full.includes(prenom));
+                });
+            }
+
+            container.classList.remove('hidden');
+            if (matches.length === 0) {
+                container.innerHTML = `
+                    <div class="bg-white border border-rose-200 rounded-2xl p-6 text-center space-y-2 shadow-2xs">
+                        <h3 class="text-base font-bold text-rose-700">Aucun dossier trouvé</h3>
+                        <p class="text-xs text-slate-600">Vérifiez votre code numérique ou l'orthographe de votre nom et prénom.</p>
+                    </div>
+                `;
+                return;
+            }
+
+            container.innerHTML = matches.map(rec => `
+                <div class="bg-white border border-emerald-200 rounded-2xl p-6 shadow-sm space-y-4">
+                    <div class="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 pb-3">
+                        <div>
+                            <span class="text-xs font-bold text-emerald-700 uppercase">Dossier trouvé — NUMERO ${escapeHtml(rec.numero)}</span>
+                            <h3 class="text-lg font-extrabold text-slate-900">${escapeHtml(rec.nomPrenom)}</h3>
+                        </div>
+                        <span class="px-3 py-1 rounded-full text-xs font-bold bg-emerald-50 text-emerald-800 border border-emerald-200">${escapeHtml(rec.statut)}</span>
+                    </div>
+                    <div class="grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs sm:text-sm">
+                        <div class="bg-slate-50 p-3 rounded-xl">
+                            <span class="text-slate-500 block text-[11px]">Code Candidat</span>
+                            <strong class="font-mono text-emerald-700 text-base">${escapeHtml(rec.code)}</strong>
+                        </div>
+                        <div class="bg-slate-50 p-3 rounded-xl">
+                            <span class="text-slate-500 block text-[11px]">Date de naissance</span>
+                            <strong class="text-slate-900">${escapeHtml(rec.dateNaissance || '-')}</strong>
+                        </div>
+                        <div class="bg-slate-50 p-3 rounded-xl">
+                            <span class="text-slate-500 block text-[11px]">Lieu de naissance</span>
+                            <strong class="text-slate-900">${escapeHtml(rec.lieuNaissance || '-')}</strong>
+                        </div>
+                    </div>
+                    <div class="flex justify-end">
+                        <button type="button" onclick="openDetailModal('${rec.id}')" class="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-bold text-white bg-emerald-700 hover:bg-emerald-800 rounded-xl cursor-pointer">
+                            Afficher & Imprimer le récépissé
+                        </button>
+                    </div>
+                </div>
+            `).join('');
+        }
+
+        function showImportModal(title, subtitle) {
+            importCancelled = false;
+            document.getElementById('importProgressTitle').textContent = title;
+            document.getElementById('importProgressSubtitle').textContent = subtitle;
+            document.getElementById('importProgressBar').style.width = '0%';
+            document.getElementById('importProgressPercent').textContent = '0%';
+            document.getElementById('importProgressDetail').textContent = 'Lecture en cours...';
+            const modal = document.getElementById('importProgressModal');
+            modal.classList.remove('hidden');
+            modal.classList.add('flex');
+        }
+
+        function updateImportModal(pct, detail) {
+            const p = Math.min(100, Math.max(0, Math.round(pct)));
+            document.getElementById('importProgressBar').style.width = p + '%';
+            document.getElementById('importProgressPercent').textContent = p + '%';
+            if (detail) document.getElementById('importProgressDetail').textContent = detail;
+        }
+
+        function hideImportModal() {
+            const modal = document.getElementById('importProgressModal');
+            modal.classList.add('hidden');
+            modal.classList.remove('flex');
+        }
+
+        function cancelHeavyImport() {
+            importCancelled = true;
+            hideImportModal();
+            showToast("Importation annulée.");
+        }
+
+        function yieldUI() {
+            return new Promise(resolve => setTimeout(resolve, 0));
+        }
+
+        async function handleImport(event) {
+            const file = event.target.files[0];
+            if (!file) return;
+            const ext = file.name.split('.').pop().toLowerCase();
+
+            showImportModal("Importation : " + file.name, (file.size / (1024 * 1024)).toFixed(2) + " Mo");
+
+            try {
+                let importedItems = [];
+                if (ext === 'xlsx' || ext === 'xls') {
+                    importedItems = await parseExcelFile(file);
+                } else if (ext === 'pdf') {
+                    importedItems = await parsePdfFile(file);
+                } else if (ext === 'json') {
+                    const txt = await file.text();
+                    const parsed = JSON.parse(txt);
+                    if (Array.isArray(parsed)) importedItems = parsed;
+                    else if (parsed && Array.isArray(parsed.records)) importedItems = parsed.records;
+                } else {
+                    const txt = await file.text();
+                    importedItems = await parseCsvText(txt);
+                }
+
+                if (importCancelled) return;
+
+                if (importedItems.length === 0) {
+                    hideImportModal();
+                    showToast("Aucune ligne valide détectée dans le fichier.", "error");
+                    event.target.value = '';
+                    return;
+                }
+
+                const beforeCount = records.length;
+                records = mergeUniqueRecords(records, importedItems);
+                const addedCount = Math.max(0, records.length - beforeCount);
+
+                saveToStorage();
+                populateFilters();
+                filterRecords(true);
+                hideImportModal();
+                showToast(`${addedCount.toLocaleString('fr-FR')} nouveau(x) candidat(s) ajouté(s) sans perte !`);
+            } catch (err) {
+                console.error(err);
+                hideImportModal();
+                showToast("Erreur lors de l'importation : " + err.message, "error");
+            } finally {
+                event.target.value = '';
+            }
+        }
+
+        function mapRowValues(cols, rowIndex) {
+            let numero = String(rowIndex + 1);
+            let nomPrenom = '';
+            let code = '';
+            let dateNaissance = '';
+            let lieuNaissance = '';
+
+            if (cols.length >= 5) {
+                numero = String(cols[0] || rowIndex + 1).trim();
+                nomPrenom = String(cols[1] || '').trim();
+                code = cleanNumericCode(cols[2]) || cleanNumericCode(cols[0]);
+                dateNaissance = String(cols[3] || '').trim();
+                lieuNaissance = String(cols[4] || '').trim();
+            } else if (cols.length >= 2) {
+                const codeIdx = cols.findIndex(c => /^\d{3,}$/.test(String(c).trim()));
+                if (codeIdx !== -1) {
+                    code = cleanNumericCode(cols[codeIdx]);
+                    nomPrenom = cols.filter((_, idx) => idx !== codeIdx).join(' ').trim();
+                } else {
+                    nomPrenom = String(cols[0] || '').trim();
+                    code = cleanNumericCode(cols[1]) || String(rowIndex + 1).padStart(4, '0');
+                }
+            }
+
+            if (!nomPrenom || /^(numero|n°|nom|code)/i.test(nomPrenom)) return null;
+            return {
+                numero,
+                nomPrenom,
+                code: code || String(rowIndex + 1).padStart(4, '0'),
+                dateNaissance,
+                lieuNaissance,
+                specialite: cols[5] ? String(cols[5]).trim() : 'Instituteur Adjoint (IA)',
+                region: cols[6] ? String(cols[6]).trim() : 'Niamey',
+                statut: cols[7] ? String(cols[7]).trim() : 'Validé'
+            };
+        }
+
+        async function parseExcelFile(file) {
+            if (typeof XLSX === 'undefined') throw new Error("Bibliothèque Excel non chargée.");
+            updateImportModal(20, "Lecture du classeur Excel...");
+            const buffer = await file.arrayBuffer();
+            const workbook = XLSX.read(buffer, { type: 'array' });
+            const firstSheet = workbook.Sheets[workbook.SheetNames[0]];
+            const rows = XLSX.utils.sheet_to_json(firstSheet, { header: 1, defval: '' });
+
+            const results = [];
+            for (let i = 0; i < rows.length; i++) {
+                if (importCancelled) break;
+                const mapped = mapRowValues(rows[i], i);
+                if (mapped) results.push(mapped);
+                if (i % 1000 === 0) {
+                    updateImportModal(20 + (i / Math.max(1, rows.length)) * 50, `Analyse Excel ligne ${i + 1} / ${rows.length}`);
+                    await yieldUI();
+                }
+            }
+            return results;
+        }
+
+        async function parseCsvText(text) {
+            const lines = text.split(/\r?\n/).filter(l => l.trim());
+            const sep = (lines[0] || '').includes(';') ? ';' : ',';
+            const results = [];
+            for (let i = 0; i < lines.length; i++) {
+                if (importCancelled) break;
+                const cols = lines[i].split(sep).map(c => c.replace(/^"|"$/g, '').trim());
+                const mapped = mapRowValues(cols, i);
+                if (mapped) results.push(mapped);
+                if (i % 1000 === 0) {
+                    updateImportModal(10 + (i / Math.max(1, lines.length)) * 60, `Analyse CSV ligne ${i + 1} / ${lines.length}`);
+                    await yieldUI();
+                }
+            }
+            return results;
+        }
+
+        async function parsePdfFile(file) {
+            if (typeof pdfjsLib === 'undefined') throw new Error("Lecteur PDF non disponible.");
+            const arrayBuffer = await file.arrayBuffer();
+            const pdf = await pdfjsLib.getDocument({ data: arrayBuffer }).promise;
+            const totalPages = pdf.numPages;
+            const results = [];
+
+            for (let pageNum = 1; pageNum <= totalPages; pageNum++) {
+                if (importCancelled) break;
+                const page = await pdf.getPage(pageNum);
+                const textContent = await page.getTextContent();
+                const linesMap = {};
+
+                textContent.items.forEach(item => {
+                    const y = Math.round(item.transform[5] / 4) * 4;
+                    if (!linesMap[y]) linesMap[y] = [];
+                    linesMap[y].push({ x: item.transform[4], str: item.str });
+                });
+
+                const sortedYs = Object.keys(linesMap).map(Number).sort((a, b) => b - a);
+                sortedYs.forEach(y => {
+                    const rowItems = linesMap[y].sort((a, b) => a.x - b.x);
+                    const lineText = rowItems.map(i => i.str).join(' ').replace(/\s+/g, ' ').trim();
+                    const dateMatch = lineText.match(/\b(\d{1,2}[\/\-\.]\d{1,2}[\/\-\.]\d{2,4})\b/);
+                    const numTokens = lineText.match(/\b\d+\b/g) || [];
+                    if (numTokens.length >= 2) {
+                        const numero = numTokens[0];
+                        const code = numTokens[1];
+                        let middle = lineText.replace(numero, '').trim();
+                        const codePos = middle.indexOf(code);
+                        let nomPrenom = codePos > 0 ? middle.slice(0, codePos).trim() : middle.replace(code, '').trim();
+                        let dateNaissance = dateMatch ? dateMatch[1] : '';
+                        let lieuNaissance = '';
+                        if (dateMatch) {
+                            const afterDate = lineText.slice(lineText.indexOf(dateMatch[1]) + dateMatch[1].length).trim();
+                            lieuNaissance = afterDate.split(/\s{2,}/)[0] || '';
+                        }
+                        if (nomPrenom.length >= 3 && !/^(numero|nom|code)/i.test(nomPrenom)) {
+                            results.push({
+                                numero,
+                                nomPrenom,
+                                code,
+                                dateNaissance,
+                                lieuNaissance,
+                                specialite: 'Instituteur Adjoint (IA)',
+                                region: 'Niamey',
+                                statut: 'Validé'
+                            });
+                        }
+                    }
+                });
+
+                page.cleanup();
+                updateImportModal(10 + (pageNum / totalPages) * 60, `Page PDF ${pageNum} / ${totalPages}`);
+                await yieldUI();
+            }
+            return results;
+        }
+
+        function exportCSV() {
+            const headers = ['NUMERO', 'Nom et prenom', 'Code', 'Date naissance', 'Lieu naissance', 'Specialite', 'Region', 'Statut'];
+            const rows = records.map(r => [
+                r.numero, r.nomPrenom, r.code, r.dateNaissance, r.lieuNaissance, r.specialite, r.region, r.statut
+            ].map(v => `"${String(v || '').replace(/"/g, '""')}"`).join(';'));
+
+            const csvContent = '\uFEFF' + [headers.join(';'), ...rows].join('\n');
+            triggerDownload(csvContent, 'base_candidats_11015_enseignants.csv', 'text/csv;charset=utf-8;');
+            showToast("Fichier CSV exporté !");
+        }
+
+        function downloadSpaceFile(space) {
+            const syncedData = JSON.stringify(records).replace(/<\/script>/gi, '<\\/script>');
+            const cloneDoc = document.documentElement.cloneNode(true);
+            const candEl = cloneDoc.querySelector('#candidateWorkspace');
+            const adminEl = cloneDoc.querySelector('#adminWorkspace');
+
+            if (space === 'administrateur') {
+                if (candEl) { candEl.classList.add('hidden'); candEl.setAttribute('style', 'display:none'); }
+                if (adminEl) { adminEl.classList.remove('hidden'); adminEl.setAttribute('style', 'display:block'); }
+
+                const boot = cloneDoc.ownerDocument.createElement('script');
+                boot.textContent = `window.__EMBEDDED_RECORDS__ = ${syncedData}; window.__INITIAL_SPACE__ = "admin";`;
+                cloneDoc.querySelector('head').appendChild(boot);
+
+                triggerDownload('<!DOCTYPE html>\n' + cloneDoc.outerHTML, 'espace_administrateur_11015.html', 'text/html;charset=utf-8;');
+                showToast('Fichier espace_administrateur_11015.html téléchargé !');
+            } else {
+                if (adminEl) adminEl.remove();
+                const formModal = cloneDoc.querySelector('#formModal');
+                if (formModal) formModal.remove();
+                const importModal = cloneDoc.querySelector('#importProgressModal');
+                if (importModal) importModal.remove();
+
+                const headerNav = cloneDoc.querySelector('header .flex.flex-wrap.items-center.gap-2');
+                if (headerNav) {
+                    headerNav.innerHTML = '<span class="inline-flex items-center gap-2 px-3.5 py-2 text-xs sm:text-sm font-bold rounded-xl bg-emerald-700 text-white shadow-xs">Portail Officiel Candidats</span>';
+                }
+                const subBar = cloneDoc.querySelector('header > div.bg-slate-50');
+                if (subBar) subBar.remove();
+
+                if (candEl) {
+                    candEl.classList.remove('hidden');
+                    candEl.setAttribute('style', 'display:block');
+                }
+
+                const boot = cloneDoc.ownerDocument.createElement('script');
+                boot.textContent = `window.__EMBEDDED_RECORDS__ = ${syncedData}; window.__INITIAL_SPACE__ = "candidate";`;
+                cloneDoc.querySelector('head').appendChild(boot);
+
+                triggerDownload('<!DOCTYPE html>\n' + cloneDoc.outerHTML, 'espace_candidat_11015.html', 'text/html;charset=utf-8;');
+                showToast('Fichier espace_candidat_11015.html (100 % Candidat) téléchargé !');
+            }
+        }
+
+        function triggerDownload(content, filename, mimeType) {
+            const blob = new Blob([content], { type: mimeType });
+            const url = URL.createObjectURL(blob);
+            const a = document.createElement('a');
+            a.href = url;
+            a.download = filename;
+            document.body.appendChild(a);
+            a.click();
+            document.body.removeChild(a);
+            setTimeout(() => URL.revokeObjectURL(url), 1000);
+        }
 
         function escapeHtml(str) {
             return String(str || '')
@@ -233,95 +1787,26 @@
                 .replace(/"/g, '&quot;');
         }
 
-        function renderMatches(matches, messageIfEmpty) {
-            resultsSection.classList.remove('hidden');
-            if (!matches.length) {
-                resultsSection.innerHTML = `
-                    <div class="bg-white border border-rose-200 rounded-2xl p-6 text-center">
-                        <h3 class="text-base font-bold text-rose-700">Aucun dossier trouvé</h3>
-                        <p class="text-xs text-slate-600 mt-1">${escapeHtml(messageIfEmpty || 'Vérifiez votre code ou votre nom et prénom.')}</p>
-                    </div>
-                `;
-                return;
-            }
-
-            resultsSection.innerHTML = matches.map(rec => `
-                <article class="bg-white border border-emerald-200 rounded-2xl p-6 shadow-sm space-y-4">
-                    <div class="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 pb-3">
-                        <div>
-                            <span class="text-xs font-bold uppercase text-emerald-700">NUMERO ${escapeHtml(rec.numero)}</span>
-                            <h3 class="text-lg font-extrabold text-slate-900">${escapeHtml(rec.nomPrenom)}</h3>
-                        </div>
-                        <span class="px-3 py-1 rounded-full text-xs font-bold bg-emerald-50 text-emerald-800 border border-emerald-200">
-                            ${escapeHtml(rec.statut || 'Validé')}
-                        </span>
-                    </div>
-                    <div class="grid grid-cols-1 sm:grid-cols-3 gap-3 text-sm">
-                        <div class="bg-slate-50 p-3 rounded-xl">
-                            <span class="text-[11px] text-slate-500 block">Code Candidat</span>
-                            <strong class="font-mono text-emerald-700 text-base">${escapeHtml(rec.code)}</strong>
-                        </div>
-                        <div class="bg-slate-50 p-3 rounded-xl">
-                            <span class="text-[11px] text-slate-500 block">Date de naissance</span>
-                            <strong>${escapeHtml(rec.dateNaissance || '-')}</strong>
-                        </div>
-                        <div class="bg-slate-50 p-3 rounded-xl">
-                            <span class="text-[11px] text-slate-500 block">Lieu de naissance</span>
-                            <strong>${escapeHtml(rec.lieuNaissance || '-')}</strong>
-                        </div>
-                    </div>
-                    <div class="flex justify-end no-print">
-                        <button type="button" onclick="window.print()" class="px-4 py-2 text-xs font-bold text-white bg-slate-900 hover:bg-slate-800 rounded-xl cursor-pointer">
-                            Imprimer / Enregistrer en PDF
-                        </button>
-                    </div>
-                </article>
-            `).join('');
+        function showToast(msg, type = 'success') {
+            const toast = document.getElementById('toast');
+            document.getElementById('toastMessage').textContent = msg;
+            toast.classList.remove('translate-y-20', 'opacity-0');
+            setTimeout(() => {
+                toast.classList.add('translate-y-20', 'opacity-0');
+            }, 3200);
         }
 
-        document.getElementById('searchForm').addEventListener('submit', (e) => {
-            e.preventDefault();
-            if (searchMode === 'code') {
-                const raw = codeInput.value.replace(/[^0-9]/g, '');
-                if (!raw) {
-                    renderMatches([], 'Veuillez saisir votre code en chiffres.');
-                    return;
-                }
-                const num = parseInt(raw, 10);
-                const matches = CANDIDATES.filter(r => {
-                    const c = String(r.code || '').replace(/[^0-9]/g, '');
-                    return c === raw || (!isNaN(num) && parseInt(c, 10) === num);
-                });
-                renderMatches(matches);
-            } else {
-                const nom = nomInput.value.trim().toLowerCase();
-                const prenom = prenomInput.value.trim().toLowerCase();
-                if (!nom) {
-                    renderMatches([], 'Veuillez saisir au moins votre nom de famille.');
-                    return;
-                }
-                const matches = CANDIDATES.filter(r => {
-                    const full = String(r.nomPrenom || '').toLowerCase();
-                    return full.includes(nom) && (!prenom || full.includes(prenom));
-                });
-                renderMatches(matches);
-            }
-        });
+        function init() {
+            loadRecords();
+            const initialSpace = window.__INITIAL_SPACE__ || (window.location.hash === '#candidat' ? 'candidate' : 'admin');
+            switchMode(initialSpace);
+        }
 
-        document.getElementById('resetBtn').addEventListener('click', () => {
-            codeInput.value = '';
-            nomInput.value = '';
-            prenomInput.value = '';
-            resultsSection.classList.add('hidden');
-            resultsSection.innerHTML = '';
-        });
-
-        // Pré-remplissage via ?code=0001
-        const urlCode = (new URLSearchParams(window.location.search).get('code') || '').replace(/[^0-9]/g, '');
-        if (urlCode) {
-            codeInput.value = urlCode;
-            document.getElementById('searchForm').dispatchEvent(new Event('submit'));
+        if (document.readyState === 'loading') {
+            window.addEventListener('DOMContentLoaded', init);
+        } else {
+            init();
         }
     </script>
-</body>
-</html>
+
+</body></html>
